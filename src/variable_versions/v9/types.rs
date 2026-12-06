@@ -324,7 +324,7 @@ pub enum ScopeDataField {
     Unknown(u16, Vec<u8>),
 }
 
-#[derive(Debug, PartialEq, Clone, Serialize, Nom)]
+#[derive(Debug, Clone, Serialize, Nom)]
 #[nom(ExtraArgs(template: &Template))]
 pub struct Data {
     // Data Fields
@@ -334,6 +334,24 @@ pub struct Data {
     pub fields: Vec<V9FlowRecord>,
     #[serde(skip_serializing)]
     pub padding: Vec<u8>,
+    /// Width each field declared on the wire, needed for lossless
+    /// serialization. A value decoded under reduced-size encoding has a wider
+    /// in-memory type than the octets it arrived in -- a 6-octet unsigned
+    /// becomes a `u64` -- so without this the serializer would write 8 octets
+    /// and the Set length would stop matching the template. Mirrors the IPFIX
+    /// `Data` field of the same name. Excluded from equality comparisons.
+    #[serde(skip_serializing)]
+    #[nom(Value(crate::variable_versions::ipfix::serialization_field_lengths(
+        template.fields.iter().map(|f| f.field_length),
+        &fields
+    )))]
+    pub(crate) template_field_lengths: Vec<u16>,
+}
+
+impl PartialEq for Data {
+    fn eq(&self, other: &Self) -> bool {
+        self.fields == other.fields && self.padding == other.padding
+    }
 }
 
 impl Data {
@@ -342,6 +360,7 @@ impl Data {
         Self {
             fields,
             padding: vec![],
+            template_field_lengths: vec![],
         }
     }
 
@@ -355,6 +374,11 @@ impl Data {
         Ok((
             i,
             Self {
+                template_field_lengths:
+                    crate::variable_versions::ipfix::serialization_field_lengths(
+                        template.fields.iter().map(|f| f.field_length),
+                        &fields,
+                    ),
                 fields,
                 padding: vec![],
             },

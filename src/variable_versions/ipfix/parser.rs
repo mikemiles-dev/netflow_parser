@@ -1814,8 +1814,10 @@ impl Data {
             max_records,
             budget,
         )?;
-        let template_field_lengths =
-            serialization_field_lengths(template.get_fields(), &fields);
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {
@@ -1835,8 +1837,10 @@ impl Data {
         let mut budget = limits.budget();
         let (i, fields) =
             FieldParser::parse_with_budget(i, template, limits.max_records(), &mut budget)?;
-        let template_field_lengths =
-            serialization_field_lengths(template.get_fields(), &fields);
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {
@@ -1863,8 +1867,10 @@ impl OptionsData {
             max_records,
             budget,
         )?;
-        let template_field_lengths =
-            serialization_field_lengths(template.get_fields(), &fields);
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {
@@ -1884,8 +1890,10 @@ impl OptionsData {
         let mut budget = limits.budget();
         let (i, fields) =
             FieldParser::parse_with_budget(i, template, limits.max_records(), &mut budget)?;
-        let template_field_lengths =
-            serialization_field_lengths(template.get_fields(), &fields);
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {

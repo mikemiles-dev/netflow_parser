@@ -342,25 +342,33 @@ pub struct FlowSetHeader {
     pub length: u16,
 }
 
-pub(super) fn serialization_field_lengths<K>(
-    template_fields: &[TemplateField],
+/// Widths to record alongside decoded records so serialization can reproduce
+/// the wire form.
+///
+/// Takes the declared lengths as an iterator rather than a template type, so
+/// IPFIX and v9 share one implementation despite having separate
+/// `TemplateField` types.
+///
+/// Returns an empty vector when every value's in-memory width already equals
+/// its declared width and no field is variable-length — the common case, where
+/// the serializer needs no extra information.
+pub(crate) fn serialization_field_lengths<K, I>(
+    declared_lengths: I,
     records: &[Vec<(K, FieldValue)>],
-) -> Vec<u16> {
-    let needs_metadata = template_fields
-        .iter()
-        .any(|field| field.field_length == u16::MAX)
+) -> Vec<u16>
+where
+    I: Iterator<Item = u16> + Clone,
+{
+    let needs_metadata = declared_lengths.clone().any(|len| len == u16::MAX)
         || records.iter().any(|record| {
             record
                 .iter()
-                .zip(template_fields)
-                .any(|((_, value), field)| value.byte_len() != usize::from(field.field_length))
+                .zip(declared_lengths.clone())
+                .any(|((_, value), len)| value.byte_len() != usize::from(len))
         });
 
     if needs_metadata {
-        template_fields
-            .iter()
-            .map(|field| field.field_length)
-            .collect()
+        declared_lengths.collect()
     } else {
         Vec::new()
     }
@@ -382,7 +390,7 @@ pub struct Data {
     /// contains variable-length fields or a decoded value has a different
     /// in-memory width than its wire field.
     #[serde(skip_serializing)]
-    #[nom(Value(serialization_field_lengths(template.get_fields(), &fields)))]
+    #[nom(Value(serialization_field_lengths(template.get_fields().iter().map(|f| f.field_length), &fields)))]
     pub(crate) template_field_lengths: Vec<u16>,
 }
 
@@ -464,7 +472,7 @@ pub struct OptionsData {
     /// contains variable-length fields or a decoded value has a different
     /// in-memory width than its wire field.
     #[serde(skip_serializing)]
-    #[nom(Value(serialization_field_lengths(template.get_fields(), &fields)))]
+    #[nom(Value(serialization_field_lengths(template.get_fields().iter().map(|f| f.field_length), &fields)))]
     pub(crate) template_field_lengths: Vec<u16>,
 }
 

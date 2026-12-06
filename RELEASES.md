@@ -9,7 +9,17 @@
   * Reduced-size encoding per [RFC 7011 section 6.2](https://www.rfc-editor.org/rfc/rfc7011.html#section-6.2):
     unsigned Information Elements sent in 5-7 octets, and a float64 sent as a
     4-octet float32, now decode — and re-serialize at the width the template
-    declared, so a reduced value round-trips instead of widening.
+    declared, so a reduced value round-trips instead of widening. This holds
+    for NetFlow v9 as well as IPFIX: `v9::Data` now records the declared field
+    widths exactly as `ipfix::Data` already did, and both serializers share one
+    narrowing path.
+
+    One case is still lossy. A *variable-length* field (declared length 65535)
+    carrying reduced-size numeric data re-serializes at the decoded type's
+    width, because the declared length records the variable-length sentinel
+    rather than the width that record actually used. The value survives; the
+    byte sequence does not. Fixing it needs per-record widths rather than
+    per-template ones.
   * `forwardingStatus` (IE 89) emitted in 2-4 octets decodes as an unsigned
     value rather than falling through to the catch-all.
   * `opaqueOctets` (IE 266) and its reverse counterpart are typed as octets
