@@ -116,7 +116,13 @@ jobs:
     - name: Setup Rust
       uses: actions-rust-lang/setup-rust-toolchain@v2
       with:
-        toolchain: 1.94.0
+        # Deliberately not pinned like the other jobs. This job never compiles
+        # the crate, it only audits the dependency graph, so it has no reason
+        # to track our chosen toolchain -- and pinning broke it: cargo-deny
+        # 0.22.3 requires rustc 1.95.0, so `cargo install` failed under the
+        # 1.94.0 pin and `cargo deny check` was skipped, meaning the audit
+        # silently stopped running while the job reported a failure.
+        toolchain: stable
 
     # Primary: cargo-deny (reliable and comprehensive)
     - name: Install cargo-deny
