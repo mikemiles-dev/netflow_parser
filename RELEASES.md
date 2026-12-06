@@ -28,14 +28,20 @@
     RFC 7011 section 3.4.2.2. Previously at least one non-scope field was
     required.
   * Template definitions declaring a reserved Template ID (0-255) are dropped
-    rather than cached, for both NetFlow v9 and IPFIX. The export still
-    decodes, and a valid definition sharing the same Template Set is
-    unaffected.
-  * Data Sets and v9 data FlowSets that declare records but carry no body are
+    rather than cached, for both NetFlow v9 and IPFIX, including V9-style
+    templates carried inside an IPFIX message. The export still decodes, and a
+    valid definition sharing the same Template Set is unaffected. The gate now
+    matches the one the secondary template store's read-through applies, so a
+    template cannot be accepted and persisted only to be rejected on restore
+    and become permanently unavailable.
+  * Data Sets and v9 data FlowSets that declare records but yield none —
+    whether the body is empty or merely too short to hold a single record — are
     reported as `NoTemplateReason::UndecodableBody` rather than decoded as a
     successful parse of nothing, and refused by the serializer so a round trip
     cannot emit one. Only that Set is affected: the Sets beside it in the same
-    message still decode.
+    message still decode. Previously a too-short body parsed without error and
+    was then refused by the serializer, so the parser and serializer disagreed
+    about the same Set.
   * v9 data FlowSet padding is captured in `Data::padding` instead of being
     left unconsumed and dropped on re-export.
   * `Data::new()` no longer asserts against a large fixed-length opaque value.

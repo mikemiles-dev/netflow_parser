@@ -895,9 +895,11 @@ impl FlowSetBody {
                 Ok((i, FlowSetBody::OptionsTemplate(result)))
             }
             _ => {
-                // Malformed on its own: v9 has no per-message resync, so
-                // failing here would drop every FlowSet already decoded in this
-                // datagram. Report the FlowSet as undecodable and carry on.
+                // An empty body carries no records whatever template it
+                // names, so it is undecodable without needing one -- caching it
+                // for replay would retry it forever. A body that is merely too
+                // short for a single record needs the template to detect, and
+                // is handled after the parse below.
                 if id > 255 && i.is_empty() {
                     return Ok((
                         &[] as &[u8],
@@ -918,6 +920,23 @@ impl FlowSetBody {
                 ) {
                     parser.metrics.record_hit();
                     let (i, data) = Self::parse_data(i, parser, &template)?;
+                    // A data FlowSet declaring records but yielding none --
+                    // an empty body, or one too short to hold a single record
+                    // -- is malformed. Decoding it to a record-free `Data` was
+                    // a successful parse of nothing that the serializer then
+                    // refused, so parse and serialize disagreed about the same
+                    // FlowSet. Report it as undecodable instead; only this
+                    // FlowSet is affected.
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                Vec::new(),
+                                false,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::Data(data)));
                 }
 

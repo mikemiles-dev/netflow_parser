@@ -1552,7 +1552,13 @@ impl FlowSetBody {
                     // V9 does not support variable-length fields. Individual
                     // zero-length fields are safe when the complete record has
                     // a nonzero size.
-                    usize::from(t.field_count) <= p.max_field_count
+                    //
+                    // The reserved-ID gate must match `is_valid_with_limits`,
+                    // which the secondary store's read-through uses. Accepting
+                    // an ID the restore path rejects would persist a template
+                    // that can never be restored.
+                    t.template_id >= 256
+                        && usize::from(t.field_count) <= p.max_field_count
                         && !t.fields.is_empty()
                         && t.fields.iter().all(|f| f.field_length != 65535)
                         && t.get_total_size() > 0
@@ -1570,7 +1576,11 @@ impl FlowSetBody {
                 |t: &V9OptionsTemplate, p: &IPFixParser| {
                     let scope_count = usize::from(t.options_scope_length / 4);
                     let option_count = usize::from(t.options_length / 4);
-                    t.options_scope_length.is_multiple_of(4)
+                    // Reserved-ID gate kept in step with `is_valid_with_limits`,
+                    // which the store read-through uses; see the data-template
+                    // validator above.
+                    t.template_id >= 256
+                        && t.options_scope_length.is_multiple_of(4)
                         && t.options_length.is_multiple_of(4)
                         && scope_count > 0
                         && scope_count <= p.max_field_count
@@ -1597,13 +1607,11 @@ impl FlowSetBody {
             ),
             // Parse Data
             _ => {
-                // A Data Set declaring records but carrying no body is
-                // malformed, but it is malformed on its own: the Sets beside it
-                // in the same message are unaffected and must still decode.
-                // Report it as an undecodable Set rather than failing the
-                // message, which is how every other undecodable Set is handled
-                // (see walk_set_chain). A message-level rejection here would
-                // discard the valid records alongside it.
+                // An empty body carries no records whatever template it
+                // names, so it is undecodable without needing one -- caching it
+                // for replay would retry it forever. A body that is merely too
+                // short for a single record needs the template to detect, and
+                // is handled after the parse below.
                 if id > 255 && i.is_empty() {
                     return Ok((
                         &[] as &[u8],
@@ -1637,6 +1645,23 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    // A Data Set declaring records but yielding none -- an
+                    // empty body, or one too short to hold a single record --
+                    // is malformed. Decoding it to a record-free `Data` was a
+                    // successful parse of nothing that the serializer then
+                    // refused, so parse and serialize disagreed about the same
+                    // Set. Report it as undecodable instead; it is malformed on
+                    // its own, and the Sets beside it still decode.
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                Vec::new(),
+                                false,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::Data(data)));
                 }
 
@@ -1713,6 +1738,23 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    // A Data Set declaring records but yielding none -- an
+                    // empty body, or one too short to hold a single record --
+                    // is malformed. Decoding it to a record-free `Data` was a
+                    // successful parse of nothing that the serializer then
+                    // refused, so parse and serialize disagreed about the same
+                    // Set. Report it as undecodable instead; it is malformed on
+                    // its own, and the Sets beside it still decode.
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                Vec::new(),
+                                false,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::Data(data)));
                 }
                 if let Some(template) = parser.fetch_ipfix_options_template_from_store(id) {

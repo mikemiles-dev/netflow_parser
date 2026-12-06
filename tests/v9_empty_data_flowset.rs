@@ -92,3 +92,58 @@ fn empty_data_flowset_is_not_serialized() {
 
     assert!(packet.to_be_bytes().is_err());
 }
+
+/// A body too short to hold a single record is the same category as an empty
+/// one: it declares records it does not contain. It previously decoded to a
+/// record-free `Data` with no error, which the serializer then refused -- so
+/// parse and serialize disagreed about the same FlowSet.
+#[test]
+fn a_body_too_short_for_one_record_is_undecodable_and_reserializable() {
+    let mut template = Vec::new();
+    template.extend_from_slice(&256u16.to_be_bytes());
+    template.extend_from_slice(&1u16.to_be_bytes());
+    template.extend_from_slice(&1u16.to_be_bytes());
+    template.extend_from_slice(&8u16.to_be_bytes());
+
+    // Template and data in one packet, so the packet still has a serializable
+    // FlowSet once the undecodable one is skipped.
+    let mut packet = header();
+    append_flowset(&mut packet, 0, &template);
+    // 4 octets against an 8-octet template: not empty, but not a record either.
+    append_flowset(&mut packet, 256, &[1, 2, 3, 4]);
+
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&packet);
+    assert!(result.error.is_none(), "{:?}", result.error);
+
+    let reasons: Vec<_> = result
+        .packets
+        .iter()
+        .filter_map(|p| match p {
+            netflow_parser::NetflowPacket::V9(v9) => Some(v9),
+            _ => None,
+        })
+        .flat_map(|v9| v9.flowsets.iter())
+        .filter_map(|fs| match &fs.body {
+            FlowSetBody::NoTemplate(info) => Some(info.is_replayable()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        vec![false],
+        "the short FlowSet must be reported and not replayable"
+    );
+
+    // What the parser accepted, the serializer must now also accept.
+    for pkt in &result.packets {
+        if let netflow_parser::NetflowPacket::V9(v9) = pkt {
+            let out = v9.to_be_bytes();
+            assert!(
+                out.is_ok(),
+                "a parser-accepted packet must re-serialize: {:?}",
+                out.err().map(|e| e.to_string())
+            );
+        }
+    }
+}
