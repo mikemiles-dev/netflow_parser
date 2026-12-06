@@ -151,6 +151,7 @@ impl IPFixParser {
             restored_templates: Vec::new(),
             set_framing_error: None,
             reserved_template_id_error: false,
+            empty_data_set_error: false,
         })
     }
 
@@ -535,7 +536,13 @@ impl IPFixParser {
         // Likewise for any framing violation left by a previous message.
         self.set_framing_error = None;
         self.reserved_template_id_error = false;
+        self.empty_data_set_error = false;
         match IPFix::parse(packet, self) {
+            Ok(_) if self.empty_data_set_error => ParsedNetflow::Error {
+                error: NetflowError::Partial {
+                    message: "IPFIX parse error: empty Data Set".to_string(),
+                },
+            },
             Ok(_) if self.reserved_template_id_error => ParsedNetflow::Error {
                 error: NetflowError::Partial {
                     message: "IPFIX parse error: reserved Template ID".to_string(),
@@ -1612,6 +1619,14 @@ impl FlowSetBody {
             ),
             // Parse Data
             _ => {
+                if id > 255 && i.is_empty() {
+                    parser.empty_data_set_error = true;
+                    return Err(nom::Err::Error(nom::error::Error::new(
+                        i,
+                        nom::error::ErrorKind::Verify,
+                    )));
+                }
+
                 // Definition installation keeps these physical caches disjoint by
                 // Template ID, so this probe order selects representation rather
                 // than resolving competing owners.

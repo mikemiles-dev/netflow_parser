@@ -73,6 +73,8 @@ pub struct IPFixParser {
     pub(crate) set_framing_error: Option<SetFramingViolation>,
     /// Set when a native Template Set carried a reserved-ID definition.
     pub(crate) reserved_template_id_error: bool,
+    /// Set when a Data Set declared records but carried no body.
+    pub(crate) empty_data_set_error: bool,
 }
 
 /// A Set Header inside an IPFIX message declared a length that cannot be
