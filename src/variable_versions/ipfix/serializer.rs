@@ -72,6 +72,9 @@ fn serialize_data_fields(
                     }
                     result.extend_from_slice(&bytes[start..]);
                 }
+                (FieldValue::Float64(value), Some(4)) => {
+                    result.extend_from_slice(&(*value as f32).to_be_bytes());
+                }
                 _ => v.write_be_bytes(result)?,
             }
         }
