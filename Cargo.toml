@@ -29,7 +29,11 @@ netflow_common = []
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
 insta = { version = "1.30.0", features = ["yaml"] }
-tokio = { version = "1.38.0", features = ["full"] }
+# Floor raised from 1.38 to clear RUSTSEC-2026-0386 (AsyncFd::new violates
+# I/O safety); the advisory is fixed in >=1.51.6. Cargo.lock is not tracked,
+# so this floor, not a pinned lockfile, is what keeps CI's fresh resolve off
+# an affected version.
+tokio = { version = "1.51.6", features = ["full"] }
 hex = "0.4.3"
 serde_json = "1.0.100"
 pcap-parser = "0.17"
