@@ -15,7 +15,51 @@ fn template_id_255_is_rejected() {
     message.extend_from_slice(&1u16.to_be_bytes());
     message.extend_from_slice(&4u16.to_be_bytes());
 
-    assert!(NetflowParser::default().parse_bytes(&message).is_err());
+    // Template IDs 0-255 are reserved for Set IDs, so this definition is
+    // malformed and must not reach the cache. Dropping the definition is the
+    // established handling for a reserved ID -- the export still decodes, and
+    // a later Data Set for 255 simply finds no template.
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&message);
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert!(
+        !parser.ipfix_template_ids().contains(&255),
+        "a reserved Template ID must not be cached: {:?}",
+        parser.ipfix_template_ids()
+    );
+}
+
+/// A reserved definition sharing a Template Set with a valid one must not take
+/// the valid one down with it.
+#[test]
+fn a_reserved_definition_does_not_discard_a_valid_one_beside_it() {
+    let mut set = Vec::new();
+    set.extend_from_slice(&2u16.to_be_bytes());
+    set.extend_from_slice(&20u16.to_be_bytes());
+    for id in [255u16, 300] {
+        set.extend_from_slice(&id.to_be_bytes());
+        set.extend_from_slice(&1u16.to_be_bytes());
+        set.extend_from_slice(&8u16.to_be_bytes());
+        set.extend_from_slice(&4u16.to_be_bytes());
+    }
+
+    let mut message = Vec::new();
+    message.extend_from_slice(&10u16.to_be_bytes());
+    message.extend_from_slice(&u16::try_from(16 + set.len()).unwrap().to_be_bytes());
+    for v in [1u32, 2, 3] {
+        message.extend_from_slice(&v.to_be_bytes());
+    }
+    message.extend_from_slice(&set);
+
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&message);
+    assert!(result.error.is_none(), "{:?}", result.error);
+    let ids = parser.ipfix_template_ids();
+    assert!(
+        ids.contains(&300),
+        "the valid template must be cached: {ids:?}"
+    );
+    assert!(!ids.contains(&255), "the reserved one must not be: {ids:?}");
 }
 
 #[test]
@@ -36,5 +80,11 @@ fn options_template_id_255_is_rejected() {
     message.extend_from_slice(&14u16.to_be_bytes());
     message.extend_from_slice(&4u16.to_be_bytes());
 
-    assert!(NetflowParser::default().parse_bytes(&message).is_err());
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&message);
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert!(
+        !parser.ipfix_template_ids().contains(&255),
+        "a reserved options Template ID must not be cached"
+    );
 }

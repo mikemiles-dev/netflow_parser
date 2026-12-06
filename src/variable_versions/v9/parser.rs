@@ -895,11 +895,18 @@ impl FlowSetBody {
                 Ok((i, FlowSetBody::OptionsTemplate(result)))
             }
             _ => {
+                // Malformed on its own: v9 has no per-message resync, so
+                // failing here would drop every FlowSet already decoded in this
+                // datagram. Report the FlowSet as undecodable and carry on.
                 if id > 255 && i.is_empty() {
-                    return Err(nom::Err::Error(nom::error::Error::new(
-                        i,
-                        nom::error::ErrorKind::Verify,
-                    )));
+                    return Ok((
+                        &[] as &[u8],
+                        FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                            id,
+                            Vec::new(),
+                            false,
+                        )),
+                    ));
                 }
 
                 // Try regular templates

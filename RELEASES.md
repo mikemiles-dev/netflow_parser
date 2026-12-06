@@ -17,11 +17,15 @@
   * An Options Template whose fields are *all* scope fields is accepted, per
     RFC 7011 section 3.4.2.2. Previously at least one non-scope field was
     required.
-  * Templates declaring a reserved Template ID (0-255) are rejected, for both
-    NetFlow v9 and IPFIX.
+  * Template definitions declaring a reserved Template ID (0-255) are dropped
+    rather than cached, for both NetFlow v9 and IPFIX. The export still
+    decodes, and a valid definition sharing the same Template Set is
+    unaffected.
   * Data Sets and v9 data FlowSets that declare records but carry no body are
-    rejected on parse, and refused by the serializer so a round trip cannot
-    emit one.
+    reported as `NoTemplateReason::UndecodableBody` rather than decoded as a
+    successful parse of nothing, and refused by the serializer so a round trip
+    cannot emit one. Only that Set is affected: the Sets beside it in the same
+    message still decode.
   * v9 data FlowSet padding is captured in `Data::padding` instead of being
     left unconsumed and dropped on re-export.
   * `Data::new()` no longer asserts against a large fixed-length opaque value.
@@ -29,15 +33,16 @@
     variable-length footgun it was guarding, and panicked debug builds on
     correct input.
 
-  **Behavior change:** messages carrying an empty Data Set, an empty v9 data
-  FlowSet, or a reserved Template ID now return an error where they previously
-  parsed as successful.
+  **Behavior change:** an empty Data Set or empty v9 data FlowSet now appears
+  in `flowsets` as `FlowSetBody::NoTemplate` carrying
+  `NoTemplateReason::UndecodableBody`, where it previously decoded to a
+  record-free `Data`. It is not eligible for pending-flow replay, since no
+  template arriving later puts records into an empty body. A reserved Template
+  ID is simply absent from the cache rather than surfacing as an error.
 
-  For IPFIX, per RFC 7011 section 9.1, only that message is discarded: the
-  Message Header carries its own length, so parsing resumes at the next message
-  in the datagram. NetFlow v9 has no message-length field and so cannot locate
-  a successor — a rejected v9 export ends parsing of the remaining buffer, as
-  every other v9 parse failure already does.
+  None of the three fails the message. Each is malformed on its own, and
+  failing the message would discard the valid Sets beside it — the loss that
+  the Set-skipping behaviour below exists to prevent.
 
 * **Reject IPFIX Sets that declare an impossible length.** Set iteration
   stopped at the first Set it could not parse and then discarded the rest of

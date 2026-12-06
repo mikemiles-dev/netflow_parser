@@ -150,8 +150,6 @@ impl IPFixParser {
             template_store_scope: config.template_store_scope,
             restored_templates: Vec::new(),
             set_framing_error: None,
-            reserved_template_id_error: false,
-            empty_data_set_error: false,
         })
     }
 
@@ -535,19 +533,7 @@ impl IPFixParser {
         self.restored_templates.clear();
         // Likewise for any framing violation left by a previous message.
         self.set_framing_error = None;
-        self.reserved_template_id_error = false;
-        self.empty_data_set_error = false;
         match IPFix::parse(packet, self) {
-            Ok(_) if self.empty_data_set_error => ParsedNetflow::Error {
-                error: NetflowError::Partial {
-                    message: "IPFIX parse error: empty Data Set".to_string(),
-                },
-            },
-            Ok(_) if self.reserved_template_id_error => ParsedNetflow::Error {
-                error: NetflowError::Partial {
-                    message: "IPFIX parse error: reserved Template ID".to_string(),
-                },
-            },
             Ok((remaining, mut ipfix)) => {
                 self.process_pending_flows(&mut ipfix);
                 ParsedNetflow::Success {
@@ -1481,11 +1467,6 @@ impl FlowSetBody {
     {
         let (i, templates) = many0(complete(parse_fn))(i)?;
 
-        let has_reserved_definition = withdraw_template.is_some()
-            && templates
-                .iter()
-                .any(|t| t.field_count() > 0 && t.template_id() < 256);
-
         // Handle template withdrawals (RFC 7011 Section 8.1):
         // Templates with field_count=0 signal withdrawal from the cache.
         // Skip withdrawal for IDs that also have a new definition in the
@@ -1518,9 +1499,6 @@ impl FlowSetBody {
             .filter(|t| validate(t, parser))
             .collect();
         if valid_templates.is_empty() {
-            if has_reserved_definition {
-                parser.reserved_template_id_error = true;
-            }
             // If we processed withdrawals, return Empty instead of error
             if had_withdrawals {
                 return Ok((i, FlowSetBody::Empty));
@@ -1619,12 +1597,22 @@ impl FlowSetBody {
             ),
             // Parse Data
             _ => {
+                // A Data Set declaring records but carrying no body is
+                // malformed, but it is malformed on its own: the Sets beside it
+                // in the same message are unaffected and must still decode.
+                // Report it as an undecodable Set rather than failing the
+                // message, which is how every other undecodable Set is handled
+                // (see walk_set_chain). A message-level rejection here would
+                // discard the valid records alongside it.
                 if id > 255 && i.is_empty() {
-                    parser.empty_data_set_error = true;
-                    return Err(nom::Err::Error(nom::error::Error::new(
-                        i,
-                        nom::error::ErrorKind::Verify,
-                    )));
+                    return Ok((
+                        &[] as &[u8],
+                        FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                            id,
+                            Vec::new(),
+                            false,
+                        )),
+                    ));
                 }
 
                 // Definition installation keeps these physical caches disjoint by
