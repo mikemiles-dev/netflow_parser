@@ -71,6 +71,8 @@ pub struct IPFixParser {
     /// `map_res` discards the nom error we construct inside the `Parse`
     /// attribute.
     pub(crate) set_framing_error: Option<SetFramingViolation>,
+    /// Set when a native Template Set carried a reserved-ID definition.
+    pub(crate) reserved_template_id_error: bool,
 }
 
 /// A Set Header inside an IPFIX message declared a length that cannot be
@@ -554,6 +556,7 @@ pub struct TemplateField {
 /// Shared interface for IPFIX `Template` and `OptionsTemplate`, providing
 /// field access and validation against parser configuration limits.
 pub(crate) trait CommonTemplate {
+    fn get_template_id(&self) -> u16;
     fn get_fields(&self) -> &[TemplateField];
     fn get_field_count(&self) -> u16;
     fn get_scope_field_count(&self) -> Option<u16> {
@@ -573,6 +576,10 @@ pub(crate) trait CommonTemplate {
         max_field_count: usize,
         max_template_total_size: usize,
     ) -> bool {
+        if self.get_template_id() < 256 {
+            return false;
+        }
+
         // Check field count doesn't exceed maximum
         if usize::from(self.get_field_count()) > max_field_count {
             return false;
@@ -607,6 +614,10 @@ pub(crate) trait CommonTemplate {
 }
 
 impl CommonTemplate for Template {
+    fn get_template_id(&self) -> u16 {
+        self.template_id
+    }
+
     fn get_fields(&self) -> &[TemplateField] {
         &self.fields
     }
@@ -617,6 +628,10 @@ impl CommonTemplate for Template {
 }
 
 impl CommonTemplate for OptionsTemplate {
+    fn get_template_id(&self) -> u16 {
+        self.template_id
+    }
+
     fn get_fields(&self) -> &[TemplateField] {
         &self.fields
     }
