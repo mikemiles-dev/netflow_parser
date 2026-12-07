@@ -3,6 +3,7 @@
 //! Type definitions live in the parent `ipfix` module (`mod.rs`).
 
 use super::{FlowSetBody, IPFix, TemplateField, calculate_padding};
+use crate::variable_versions::calculate_padding_bounded;
 use crate::variable_versions::field_value::{DataNumber, FieldValue};
 use crate::variable_versions::v9::ScopeDataField as V9ScopeDataField;
 
@@ -16,11 +17,6 @@ fn write_varlen_prefix(
     buf: &mut Vec<u8>,
     value_len: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if value_len == 0 {
-        return Err(
-            "IPFIX variable-length field cannot have zero length (RFC 7011 Section 7)".into(),
-        );
-    }
     if value_len < 255 {
         buf.push(value_len as u8);
     } else {
@@ -213,7 +209,7 @@ impl IPFix {
                 serialize_data_fields(&mut result, &data.fields, &data.template_field_lengths)?;
                 let content_len = result.len();
                 let padding = if data.padding.is_empty() {
-                    calculate_padding(content_len)
+                    calculate_padding_bounded(content_len, data.fields.len())
                 } else {
                     &data.padding[..]
                 };
@@ -225,7 +221,7 @@ impl IPFix {
                 serialize_data_fields(&mut result, &data.fields, &data.template_field_lengths)?;
                 let content_len = result.len();
                 let padding = if data.padding.is_empty() {
-                    calculate_padding(content_len)
+                    calculate_padding_bounded(content_len, data.fields.len())
                 } else {
                     &data.padding[..]
                 };
@@ -237,7 +233,7 @@ impl IPFix {
                 serialize_data_fields(&mut result, &data.fields, &data.template_field_lengths)?;
                 let content_len = result.len();
                 let padding = if data.padding.is_empty() {
-                    calculate_padding(content_len)
+                    calculate_padding_bounded(content_len, data.fields.len())
                 } else {
                     &data.padding[..]
                 };

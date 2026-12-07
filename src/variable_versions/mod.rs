@@ -189,6 +189,40 @@ pub(crate) fn calculate_padding(body_size: usize) -> &'static [u8] {
     &PADDING[..padding_len]
 }
 
+/// Alignment padding for a Set body, bounded by the smallest record it holds.
+///
+/// [RFC 7011 section 3.3.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-3.3.1):
+/// "The padding length MUST be shorter than any allowable record in this Set."
+/// That rule is what lets a Collecting Process tell padding from records at
+/// all — the format carries no marker, so the only guarantee is that padding
+/// is too short to be a record.
+///
+/// Padding to a 4-octet boundary unconditionally breaks it whenever a record
+/// can be 3 octets or fewer. A Set holding one record of a single
+/// variable-length field, for instance, has a minimum record of 1 octet (the
+/// length prefix alone, for a zero-length value), so 3 octets of padding
+/// re-parse as three more records. Such a Set simply cannot be padded.
+///
+/// `record_count` of 0 means no record bounds the padding, so the plain
+/// alignment applies.
+pub(crate) fn calculate_padding_bounded(
+    body_size: usize,
+    record_count: usize,
+) -> &'static [u8] {
+    let padding = calculate_padding(body_size);
+    if record_count == 0 {
+        return padding;
+    }
+    // Records may differ in length, so the mean is an upper bound on the
+    // smallest one — using it keeps the result conservative.
+    let mean_record = body_size / record_count;
+    if padding.len() < mean_record {
+        padding
+    } else {
+        &[]
+    }
+}
+
 /// Helper to get a valid template from an LRU cache, checking TTL if configured.
 /// Returns None if the template doesn't exist or has expired.
 #[inline]

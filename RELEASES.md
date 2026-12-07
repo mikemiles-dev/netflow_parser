@@ -2,6 +2,28 @@
 
 ## Fixes
 
+* **Accept a zero-length variable-length Information Element.** A variable-length
+  IE encoding a length of 0 was rejected on parse and refused by the serializer,
+  on the stated grounds that
+  [RFC 7011 section 7](https://www.rfc-editor.org/rfc/rfc7011.html#section-7)
+  forbids it. It does not: section 7 defines the 1-octet and 3-octet length
+  encodings and sets no minimum, section 3.2 places no non-zero constraint on
+  Field Length, and the only `MUST NOT be zero` in the document applies to the
+  Scope Field Count. A zero-length `octetArray` or `string` is a legitimate
+  empty value, and rejecting it cost the whole Set. Reported by Costa Tsaousis
+  (#313).
+
+  **Set padding is now bounded by the smallest record in the Set**, as
+  [RFC 7011 section 3.3.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-3.3.1)
+  requires: "The padding length MUST be shorter than any allowable record in
+  this Set." That rule is the only thing letting a Collecting Process tell
+  padding from records, since the format carries no marker for it. Padding to a
+  4-octet boundary unconditionally broke it as soon as zero-length values were
+  accepted: a Set holding one record of a single variable-length field has a
+  minimum record of 1 octet, so 3 octets of padding re-parsed as three further
+  records — a round trip inflated one record into four. Such a Set is now left
+  unpadded.
+
 * **Conformance fixes consolidated from Costa Tsaousis's audit** (#312, #314-#319,
   #321-#324). Reported and authored by Costa; see the individual PRs for his
   original write-ups.
