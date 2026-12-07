@@ -65,12 +65,35 @@ syntax. Several behaviours changed as well, listed below.
   5-7 octets, and a float64 in 4, now yield numbers rather than falling through
   to `FieldValue::Vec`.
 
+* **Three further decoded-value shapes changed**, in the same category:
+  * `opaqueOctets` (IE 266) and its reverse counterpart yield `FieldValue::Vec`
+    rather than `FieldValue::String` — they carry binary data, not text.
+  * `forwardingStatus` (IE 89) in 2-4 octets yields `FieldValue::DataNumber`
+    rather than `FieldValue::Vec`.
+  * A zero-length variable-length value yields an empty `FieldValue::String` or
+    `Vec` where the record was previously rejected outright.
+
+  Code matching on `FieldValue` variants for these fields needs updating.
+
 * **Zero-length variable-length values are accepted** where they were previously
   rejected, and **Set padding is suppressed when it would not be shorter than the
-  smallest record** in that Set.
+  smallest record** in that Set, per
+  [RFC 7011 section 3.3.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-3.3.1).
 
-* **Reserved Template IDs are dropped rather than cached**, for both protocols,
-  including V9-style templates inside an IPFIX message.
+  One consequence on the parse side: because a zero-length value is now valid,
+  the smallest possible record for a template of a single variable-length field
+  is one octet — the length prefix alone. A Set of such records padded to a
+  4-octet boundary therefore decodes the padding as additional empty records.
+  That padding violates section 3.3.1 (it is not shorter than the smallest
+  allowable record), so this is a non-conformant exporter rather than a parser
+  defect, but the records are visible in the output. This crate's serializer
+  does not emit such padding.
+
+* **Reserved Template IDs (0-255) are dropped rather than cached**, for both
+  protocols, including V9-style templates inside an IPFIX message. The export
+  still decodes and a valid definition beside the rejected one is unaffected —
+  in both protocols. An earlier form of this change failed the whole v9 export
+  instead, which is fixed.
 
 ## Fixes
 
@@ -83,11 +106,9 @@ syntax. Several behaviours changed as well, listed below.
   byte-for-byte. They are still never cached as templates, and still take
   effect on the cache as before. Reported by Costa Tsaousis (#320).
 
-  **Behavior change:** `FlowSetBody::Template` and `Templates` can now contain a
-  record with `field_count == 0` and no fields. Anything reading a template out
-  of a parsed body must check `field_count` before treating it as usable; the
-  `TemplateEvent::Learned` hook and `learned_template_ids` already do, so a
-  withdrawal is not reported as a template being learned.
+  Withdrawals are carried as `TemplateRecord::Withdrawal(u16)` entries in the
+  Set's `records`, in wire order — see the restructuring note under Breaking
+  Changes. `field_count == 0` does not appear on the public surface.
 
   Set padding is explicitly *not* treated as a withdrawal. RFC 7011 section
   3.3.1 requires padding octets to be zero, so padding decodes to the same shape

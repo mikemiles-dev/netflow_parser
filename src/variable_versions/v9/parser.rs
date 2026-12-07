@@ -856,6 +856,15 @@ impl FlowSetBody {
                     .cloned()
                     .collect();
                 if valid_templates.is_empty() {
+                    // Templates were present but none usable -- a reserved
+                    // Template ID, say. Drop the definitions and keep the
+                    // FlowSet: v9 has no per-Set skipping, so failing here
+                    // discards every other FlowSet in the datagram, including
+                    // valid templates beside this one and all of the data.
+                    // `Empty` is the established "skip gracefully" body for v9.
+                    if !templates.templates.is_empty() {
+                        return Ok((i, FlowSetBody::Empty));
+                    }
                     return Err(nom::Err::Error(nom::error::Error::new(
                         i,
                         nom::error::ErrorKind::Verify,
@@ -880,6 +889,11 @@ impl FlowSetBody {
                     .cloned()
                     .collect();
                 if valid_templates.is_empty() {
+                    // See the data-template branch above: dropping the
+                    // definitions beats discarding the datagram.
+                    if !options_templates.templates.is_empty() {
+                        return Ok((i, FlowSetBody::Empty));
+                    }
                     return Err(nom::Err::Error(nom::error::Error::new(
                         i,
                         nom::error::ErrorKind::Verify,
@@ -905,8 +919,8 @@ impl FlowSetBody {
                         &[] as &[u8],
                         FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
                             id,
-                            Vec::new(),
-                            false,
+                            i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                            i.len() > parser.max_error_sample_size,
                         )),
                     ));
                 }
@@ -932,8 +946,18 @@ impl FlowSetBody {
                             i,
                             FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
                                 id,
-                                Vec::new(),
-                                false,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
                             )),
                         ));
                     }
@@ -954,6 +978,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if options_data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::OptionsData(options_data)));
                 }
 
@@ -964,6 +998,16 @@ impl FlowSetBody {
                 if let Some(template) = parser.fetch_template_from_store(id) {
                     parser.metrics.record_hit();
                     let (i, data) = Self::parse_data(i, parser, &template)?;
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::Data(data)));
                 }
                 if let Some(template) = parser.fetch_options_template_from_store(id) {
@@ -974,6 +1018,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if options_data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::OptionsData(options_data)));
                 }
 

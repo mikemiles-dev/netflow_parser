@@ -51,13 +51,15 @@ fn definitions_and_withdrawals(packets: &[NetflowPacket]) -> (Vec<u16>, Vec<u16>
         })
         .flat_map(|i| i.flowsets.iter())
     {
-        if let FlowSetBody::TemplateSet {
-            definitions,
-            withdrawals,
-        } = &fs.body
-        {
-            defs.extend(definitions.iter().map(|t| t.template_id));
-            wds.extend(withdrawals.iter().copied());
+        if let FlowSetBody::TemplateSet { records } = &fs.body {
+            for r in records {
+                if let Some(t) = r.definition() {
+                    defs.push(t.template_id);
+                }
+                if let Some(id) = r.withdrawal() {
+                    wds.push(id);
+                }
+            }
         }
     }
     (defs, wds)
@@ -156,4 +158,97 @@ fn a_withdrawal_and_a_definition_both_reach_the_body() {
         "the definition and the withdrawal, each in its own field"
     );
     assert!(parser.ipfix_template_ids().contains(&301));
+}
+
+/// Record order is normative. RFC 7011 section 8.1: "the Templates and Template
+/// Withdrawals shall be interpreted as taking effect in the order in which they
+/// appear". A withdrawal followed by a definition of the same ID leaves it
+/// defined; the reverse leaves it withdrawn — so inverting the order inverts the
+/// meaning of the Set for whoever receives the re-export.
+///
+/// The earlier representation grouped records by kind and emitted all
+/// definitions before all withdrawals, which silently inverted exactly this
+/// case.
+#[test]
+fn record_order_survives_re_export() {
+    // Withdrawal of 300 first, then a redefinition of 300.
+    let mut set = Vec::new();
+    set.extend_from_slice(&2u16.to_be_bytes());
+    set.extend_from_slice(&16u16.to_be_bytes());
+    set.extend_from_slice(&300u16.to_be_bytes());
+    set.extend_from_slice(&0u16.to_be_bytes()); // withdrawal
+    set.extend_from_slice(&300u16.to_be_bytes());
+    set.extend_from_slice(&1u16.to_be_bytes());
+    set.extend_from_slice(&8u16.to_be_bytes());
+    set.extend_from_slice(&4u16.to_be_bytes());
+
+    let original = message(&set);
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&original);
+    assert!(result.error.is_none(), "{:?}", result.error);
+
+    let NetflowPacket::IPFix(packet) = &result.packets[0] else {
+        panic!("expected an IPFIX packet");
+    };
+
+    // The parsed records must be in wire order: withdrawal, then definition.
+    let FlowSetBody::TemplateSet { records } = &packet.flowsets[0].body else {
+        panic!("expected a TemplateSet, got {:?}", packet.flowsets[0].body);
+    };
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        records[0].withdrawal(),
+        Some(300),
+        "withdrawal must come first"
+    );
+    assert!(
+        records[1].definition().is_some(),
+        "definition must come second"
+    );
+
+    assert_eq!(
+        packet.to_be_bytes().expect("serialize"),
+        original,
+        "re-export must preserve record order byte-for-byte"
+    );
+}
+
+/// An Options Template Record carries Template ID, Field Count *and* Scope
+/// Field Count, so a withdrawal in an Options Template Set is six octets with
+/// both counts zero — not the four of a data Template Withdrawal. Emitting four
+/// produced a Set this parser could not read back, so the withdrawal was lost
+/// on a round trip.
+#[test]
+fn an_options_withdrawal_round_trips() {
+    let mut set = Vec::new();
+    set.extend_from_slice(&3u16.to_be_bytes()); // Options Template Set
+    set.extend_from_slice(&10u16.to_be_bytes()); // 4 header + 6 record
+    set.extend_from_slice(&400u16.to_be_bytes());
+    set.extend_from_slice(&0u16.to_be_bytes()); // field count
+    set.extend_from_slice(&0u16.to_be_bytes()); // scope field count
+
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&message(&set));
+    assert!(result.error.is_none(), "{:?}", result.error);
+
+    let NetflowPacket::IPFix(packet) = &result.packets[0] else {
+        panic!("expected an IPFIX packet");
+    };
+    let reserialized = packet.to_be_bytes().expect("serialize");
+
+    // Re-parse the serializer's own output: the withdrawal must still be there.
+    let mut again = NetflowParser::default();
+    let second = again.parse_bytes(&reserialized);
+    assert!(second.error.is_none(), "{:?}", second.error);
+    let NetflowPacket::IPFix(packet) = &second.packets[0] else {
+        panic!("expected an IPFIX packet on re-parse");
+    };
+    let FlowSetBody::OptionsTemplateSet { records } = &packet.flowsets[0].body else {
+        panic!(
+            "withdrawal lost on round trip; got {:?}",
+            packet.flowsets[0].body
+        );
+    };
+    let withdrawn: Vec<u16> = records.iter().filter_map(|r| r.withdrawal()).collect();
+    assert_eq!(withdrawn, vec![400]);
 }

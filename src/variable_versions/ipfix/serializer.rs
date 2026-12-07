@@ -2,10 +2,12 @@
 //!
 //! Type definitions live in the parent `ipfix` module (`mod.rs`).
 
-use super::{FlowSetBody, IPFix, TemplateField, calculate_padding};
-use crate::variable_versions::calculate_padding_bounded;
+use super::{
+    FlowSetBody, IPFix, OptionsTemplateRecord, TemplateField, TemplateRecord, calculate_padding,
+};
 use crate::variable_versions::field_value::{DataNumber, FieldValue};
 use crate::variable_versions::v9::ScopeDataField as V9ScopeDataField;
+use crate::variable_versions::{calculate_padding_bounded, min_record_size};
 
 /// Write an RFC 7011 Section 7 variable-length encoding prefix.
 ///
@@ -100,23 +102,26 @@ impl IPFix {
         body: &FlowSetBody,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         match body {
-            FlowSetBody::TemplateSet {
-                definitions,
-                withdrawals,
-            } => {
+            FlowSetBody::TemplateSet { records } => {
                 let mut result = Vec::new();
-                for template in definitions.iter() {
-                    result.extend_from_slice(&template.template_id.to_be_bytes());
-                    result.extend_from_slice(&template.field_count.to_be_bytes());
-                    for field in template.fields.iter() {
-                        Self::write_ipfix_template_field(&mut result, field);
+                // In record order: RFC 7011 Section 8.1 makes the order
+                // normative, and a withdrawal followed by a definition of the
+                // same ID means the opposite of the reverse.
+                for record in records.iter() {
+                    match record {
+                        TemplateRecord::Definition(template) => {
+                            result.extend_from_slice(&template.template_id.to_be_bytes());
+                            result.extend_from_slice(&template.field_count.to_be_bytes());
+                            for field in template.fields.iter() {
+                                Self::write_ipfix_template_field(&mut result, field);
+                            }
+                        }
+                        TemplateRecord::Withdrawal(template_id) => {
+                            // A Template Record with a Field Count of 0.
+                            result.extend_from_slice(&template_id.to_be_bytes());
+                            result.extend_from_slice(&0u16.to_be_bytes());
+                        }
                     }
-                }
-                // A withdrawal is a Template Record with a Field Count of 0 and
-                // no fields (RFC 7011 Section 8.1).
-                for template_id in withdrawals.iter() {
-                    result.extend_from_slice(&template_id.to_be_bytes());
-                    result.extend_from_slice(&0u16.to_be_bytes());
                 }
                 result.extend_from_slice(calculate_padding(result.len()));
                 Ok(result)
@@ -161,22 +166,29 @@ impl IPFix {
                 result.extend_from_slice(calculate_padding(result.len()));
                 Ok(result)
             }
-            FlowSetBody::OptionsTemplateSet {
-                definitions,
-                withdrawals,
-            } => {
+            FlowSetBody::OptionsTemplateSet { records } => {
                 let mut result = Vec::new();
-                for template in definitions.iter() {
-                    result.extend_from_slice(&template.template_id.to_be_bytes());
-                    result.extend_from_slice(&template.field_count.to_be_bytes());
-                    result.extend_from_slice(&template.scope_field_count.to_be_bytes());
-                    for field in template.fields.iter() {
-                        Self::write_ipfix_template_field(&mut result, field);
+                for record in records.iter() {
+                    match record {
+                        OptionsTemplateRecord::Definition(template) => {
+                            result.extend_from_slice(&template.template_id.to_be_bytes());
+                            result.extend_from_slice(&template.field_count.to_be_bytes());
+                            result.extend_from_slice(&template.scope_field_count.to_be_bytes());
+                            for field in template.fields.iter() {
+                                Self::write_ipfix_template_field(&mut result, field);
+                            }
+                        }
+                        OptionsTemplateRecord::Withdrawal(template_id) => {
+                            // An Options Template Record is Template ID, Field
+                            // Count and Scope Field Count, so a withdrawal here
+                            // is six octets with both counts zero -- not the
+                            // four of a data Template Withdrawal. Emitting four
+                            // produced a Set this parser could not read back.
+                            result.extend_from_slice(&template_id.to_be_bytes());
+                            result.extend_from_slice(&0u16.to_be_bytes());
+                            result.extend_from_slice(&0u16.to_be_bytes());
+                        }
                     }
-                }
-                for template_id in withdrawals.iter() {
-                    result.extend_from_slice(&template_id.to_be_bytes());
-                    result.extend_from_slice(&0u16.to_be_bytes());
                 }
                 result.extend_from_slice(calculate_padding(result.len()));
                 Ok(result)
@@ -204,7 +216,14 @@ impl IPFix {
                 serialize_data_fields(&mut result, &data.fields, &data.template_field_lengths)?;
                 let content_len = result.len();
                 let padding = if data.padding.is_empty() {
-                    calculate_padding_bounded(content_len, data.fields.len())
+                    calculate_padding_bounded(
+                        content_len,
+                        min_record_size(
+                            &data.template_field_lengths,
+                            content_len,
+                            data.fields.len(),
+                        ),
+                    )
                 } else {
                     &data.padding[..]
                 };
@@ -216,7 +235,14 @@ impl IPFix {
                 serialize_data_fields(&mut result, &data.fields, &data.template_field_lengths)?;
                 let content_len = result.len();
                 let padding = if data.padding.is_empty() {
-                    calculate_padding_bounded(content_len, data.fields.len())
+                    calculate_padding_bounded(
+                        content_len,
+                        min_record_size(
+                            &data.template_field_lengths,
+                            content_len,
+                            data.fields.len(),
+                        ),
+                    )
                 } else {
                     &data.padding[..]
                 };
@@ -228,7 +254,14 @@ impl IPFix {
                 serialize_data_fields(&mut result, &data.fields, &data.template_field_lengths)?;
                 let content_len = result.len();
                 let padding = if data.padding.is_empty() {
-                    calculate_padding_bounded(content_len, data.fields.len())
+                    calculate_padding_bounded(
+                        content_len,
+                        min_record_size(
+                            &data.template_field_lengths,
+                            content_len,
+                            data.fields.len(),
+                        ),
+                    )
                 } else {
                     &data.padding[..]
                 };
