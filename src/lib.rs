@@ -2060,14 +2060,19 @@ impl NetflowParser {
             NetflowPacket::IPFix(ipfix) => {
                 for fs in &ipfix.flowsets {
                     match &fs.body {
+                        // Withdrawals (field_count 0) are kept in the body so
+                        // a re-exporting collector can propagate them, but a
+                        // withdrawal is not a template being learned.
                         variable_versions::ipfix::FlowSetBody::Template(t) => {
-                            self.template_hooks.trigger(&TemplateEvent::Learned {
-                                template_id: Some(t.template_id),
-                                protocol: TemplateProtocol::Ipfix,
-                            });
+                            if t.field_count > 0 {
+                                self.template_hooks.trigger(&TemplateEvent::Learned {
+                                    template_id: Some(t.template_id),
+                                    protocol: TemplateProtocol::Ipfix,
+                                });
+                            }
                         }
                         variable_versions::ipfix::FlowSetBody::Templates(ts) => {
-                            for t in ts {
+                            for t in ts.iter().filter(|t| t.field_count > 0) {
                                 self.template_hooks.trigger(&TemplateEvent::Learned {
                                     template_id: Some(t.template_id),
                                     protocol: TemplateProtocol::Ipfix,
