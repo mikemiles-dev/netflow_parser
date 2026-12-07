@@ -15,15 +15,15 @@ expression: ipfix
           length: 32
         body:
           TemplateSet:
-            definitions:
-              - template_id: 49320
-                field_count: 1
-                fields:
-                  - field_type_number: 16552
-                    field_length: 2
-                    enterprise_number: 65537
-                    field_type:
-                      Enterprise:
-                        enterprise_number: 65537
-                        field_number: 16552
-            withdrawals: []
+            records:
+              - Definition:
+                  template_id: 49320
+                  field_count: 1
+                  fields:
+                    - field_type_number: 16552
+                      field_length: 2
+                      enterprise_number: 65537
+                      field_type:
+                        Enterprise:
+                          enterprise_number: 65537
+                          field_number: 16552

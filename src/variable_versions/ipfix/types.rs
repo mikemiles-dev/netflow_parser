@@ -277,27 +277,89 @@ pub struct IPFix {
 
 pub use crate::variable_versions::NoTemplateInfo;
 
+/// One record of an IPFIX Template Set: a definition, or a withdrawal.
+///
+/// A withdrawal is a Template Record whose Field Count is 0 (RFC 7011 section
+/// 8.1). It carries no fields and defines nothing, so it is kept distinct from
+/// a definition rather than being a `Template` that happens to be empty.
 #[non_exhaustive]
+#[derive(Debug, PartialEq, Clone, Serialize)]
+pub enum TemplateRecord {
+    Definition(Template),
+    /// Withdraws this Template ID. `2` withdraws every data Template in the
+    /// Observation Domain.
+    Withdrawal(u16),
+}
+
+impl TemplateRecord {
+    /// The definition, if this record is one.
+    pub fn definition(&self) -> Option<&Template> {
+        match self {
+            Self::Definition(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The withdrawn Template ID, if this record is a withdrawal.
+    pub fn withdrawal(&self) -> Option<u16> {
+        match self {
+            Self::Withdrawal(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
+/// One record of an IPFIX Options Template Set. See [`TemplateRecord`].
+#[non_exhaustive]
+#[derive(Debug, PartialEq, Clone, Serialize)]
+pub enum OptionsTemplateRecord {
+    Definition(OptionsTemplate),
+    /// Withdraws this Template ID. `3` withdraws every Options Template in the
+    /// Observation Domain.
+    Withdrawal(u16),
+}
+
+impl OptionsTemplateRecord {
+    /// The definition, if this record is one.
+    pub fn definition(&self) -> Option<&OptionsTemplate> {
+        match self {
+            Self::Definition(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The withdrawn Template ID, if this record is a withdrawal.
+    pub fn withdrawal(&self) -> Option<u16> {
+        match self {
+            Self::Withdrawal(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
 /// The payload of an IPFIX flowset: template definitions, data records, options,
 /// V9-style templates/data, or a placeholder when the required template is missing.
+#[non_exhaustive]
 #[derive(Debug, PartialEq, Clone, Serialize)]
 pub enum FlowSetBody {
-    /// An IPFIX Template Set: definitions and withdrawals, kept apart.
+    /// An IPFIX Template Set: its records, in the order they appeared.
     ///
-    /// A withdrawal is a Template Record with a Field Count of 0
-    /// ([RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)),
-    /// which carries no fields and defines nothing. Separating the two means a
-    /// consumer cannot read one as the other, and `definitions` always holds
-    /// usable templates. Both are kept so a re-exporting collector reproduces
-    /// the Set it received.
+    /// Order is normative.
+    /// [RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1):
+    /// "the Templates and Template Withdrawals shall be interpreted as taking
+    /// effect in the order in which they appear". A withdrawal followed by a
+    /// definition of the same ID leaves it defined; the reverse leaves it
+    /// withdrawn — so a representation that grouped them by kind would invert
+    /// the meaning of a Set on re-export.
+    ///
+    /// Each record is explicitly one or the other, so a withdrawal can never be
+    /// read as a definition.
     TemplateSet {
-        definitions: Vec<Template>,
-        withdrawals: Vec<u16>,
+        records: Vec<TemplateRecord>,
     },
     /// An IPFIX Options Template Set. See [`FlowSetBody::TemplateSet`].
     OptionsTemplateSet {
-        definitions: Vec<OptionsTemplate>,
-        withdrawals: Vec<u16>,
+        records: Vec<OptionsTemplateRecord>,
     },
     V9Template(V9Template),
     V9Templates(Vec<V9Template>),

@@ -80,7 +80,14 @@ impl V9 {
         let padding = if data.padding.is_empty()
             || !(content_len + data.padding.len()).is_multiple_of(4)
         {
-            crate::variable_versions::calculate_padding_bounded(content_len, data.fields.len())
+            crate::variable_versions::calculate_padding_bounded(
+                content_len,
+                crate::variable_versions::min_record_size(
+                    &data.template_field_lengths,
+                    content_len,
+                    data.fields.len(),
+                ),
+            )
         } else {
             &data.padding[..]
         };

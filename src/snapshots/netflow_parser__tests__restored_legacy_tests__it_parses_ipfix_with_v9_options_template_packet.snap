@@ -47,47 +47,47 @@ expression: "NetflowParser::default().parse_bytes(&packet).packets"
           length: 44
         body:
           TemplateSet:
-            definitions:
-              - template_id: 258
-                field_count: 9
-                fields:
-                  - field_type_number: 8
-                    field_length: 4
-                    field_type:
-                      IANA: SourceIpv4address
-                  - field_type_number: 12
-                    field_length: 4
-                    field_type:
-                      IANA: DestinationIpv4address
-                  - field_type_number: 7
-                    field_length: 2
-                    field_type:
-                      IANA: SourceTransportPort
-                  - field_type_number: 11
-                    field_length: 2
-                    field_type:
-                      IANA: DestinationTransportPort
-                  - field_type_number: 4
-                    field_length: 1
-                    field_type:
-                      IANA: ProtocolIdentifier
-                  - field_type_number: 2
-                    field_length: 4
-                    field_type:
-                      IANA: PacketDeltaCount
-                  - field_type_number: 1
-                    field_length: 4
-                    field_type:
-                      IANA: OctetDeltaCount
-                  - field_type_number: 22
-                    field_length: 4
-                    field_type:
-                      IANA: FlowStartSysUpTime
-                  - field_type_number: 21
-                    field_length: 4
-                    field_type:
-                      IANA: FlowEndSysUpTime
-            withdrawals: []
+            records:
+              - Definition:
+                  template_id: 258
+                  field_count: 9
+                  fields:
+                    - field_type_number: 8
+                      field_length: 4
+                      field_type:
+                        IANA: SourceIpv4address
+                    - field_type_number: 12
+                      field_length: 4
+                      field_type:
+                        IANA: DestinationIpv4address
+                    - field_type_number: 7
+                      field_length: 2
+                      field_type:
+                        IANA: SourceTransportPort
+                    - field_type_number: 11
+                      field_length: 2
+                      field_type:
+                        IANA: DestinationTransportPort
+                    - field_type_number: 4
+                      field_length: 1
+                      field_type:
+                        IANA: ProtocolIdentifier
+                    - field_type_number: 2
+                      field_length: 4
+                      field_type:
+                        IANA: PacketDeltaCount
+                    - field_type_number: 1
+                      field_length: 4
+                      field_type:
+                        IANA: OctetDeltaCount
+                    - field_type_number: 22
+                      field_length: 4
+                      field_type:
+                        IANA: FlowStartSysUpTime
+                    - field_type_number: 21
+                      field_length: 4
+                      field_type:
+                        IANA: FlowEndSysUpTime
       - header:
           header_id: 258
           length: 33

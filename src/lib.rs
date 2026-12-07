@@ -2060,13 +2060,12 @@ impl NetflowParser {
             NetflowPacket::IPFix(ipfix) => {
                 for fs in &ipfix.flowsets {
                     match &fs.body {
-                        // Withdrawals live in their own field of the Set, so
-                        // `definitions` cannot contain one and needs no check.
-                        variable_versions::ipfix::FlowSetBody::TemplateSet {
-                            definitions,
-                            ..
-                        } => {
-                            for t in definitions.iter() {
+                        // Each record states which it is, so a withdrawal can
+                        // never be reported as a template being learned.
+                        variable_versions::ipfix::FlowSetBody::TemplateSet { records } => {
+                            for t in records.iter().filter_map(
+                                variable_versions::ipfix::TemplateRecord::definition,
+                            ) {
                                 self.template_hooks.trigger(&TemplateEvent::Learned {
                                     template_id: Some(t.template_id),
                                     protocol: TemplateProtocol::Ipfix,
@@ -2088,10 +2087,11 @@ impl NetflowParser {
                             }
                         }
                         variable_versions::ipfix::FlowSetBody::OptionsTemplateSet {
-                            definitions,
-                            ..
+                            records,
                         } => {
-                            for t in definitions.iter() {
+                            for t in records.iter().filter_map(
+                                variable_versions::ipfix::OptionsTemplateRecord::definition,
+                            ) {
                                 self.template_hooks.trigger(&TemplateEvent::Learned {
                                     template_id: Some(t.template_id),
                                     protocol: TemplateProtocol::Ipfix,

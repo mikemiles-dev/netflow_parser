@@ -150,23 +150,23 @@ expression: packets
           length: 20
         body:
           TemplateSet:
-            definitions:
-              - template_id: 256
-                field_count: 3
-                fields:
-                  - field_type_number: 8
-                    field_length: 4
-                    field_type:
-                      IANA: SourceIpv4address
-                  - field_type_number: 12
-                    field_length: 4
-                    field_type:
-                      IANA: DestinationIpv4address
-                  - field_type_number: 2
-                    field_length: 4
-                    field_type:
-                      IANA: PacketDeltaCount
-            withdrawals: []
+            records:
+              - Definition:
+                  template_id: 256
+                  field_count: 3
+                  fields:
+                    - field_type_number: 8
+                      field_length: 4
+                      field_type:
+                        IANA: SourceIpv4address
+                    - field_type_number: 12
+                      field_length: 4
+                      field_type:
+                        IANA: DestinationIpv4address
+                    - field_type_number: 2
+                      field_length: 4
+                      field_type:
+                        IANA: PacketDeltaCount
       - header:
           header_id: 256
           length: 28

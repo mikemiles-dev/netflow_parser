@@ -8,8 +8,8 @@ use super::types::serialization_field_lengths;
 use super::{
     CommonTemplate, DATA_TEMPLATE_IPFIX_ID, DEFAULT_MAX_TEMPLATE_CACHE_SIZE, Data, FieldParser,
     FlowSet, FlowSetBody, FlowSetHeader, IPFix, IPFixFieldPair, IPFixParser, MAX_FIELD_COUNT,
-    NoTemplateInfo, OPTIONS_TEMPLATE_IPFIX_ID, OptionsData, OptionsTemplate, Template,
-    TemplateField,
+    NoTemplateInfo, OPTIONS_TEMPLATE_IPFIX_ID, OptionsData, OptionsTemplate,
+    OptionsTemplateRecord, Template, TemplateField, TemplateRecord,
 };
 use crate::template_store::{
     TemplateKind, TemplateStore, TemplateStoreKey, decode_ipfix_options_template,
@@ -681,10 +681,9 @@ impl IPFixParser {
                         remove_mask[i] = true;
                     }
                 }
-                // `definitions` holds only definitions, so no field_count
-                // check is needed here -- withdrawals live in their own field.
-                FlowSetBody::TemplateSet { definitions, .. } => {
-                    for t in definitions.iter() {
+                // Each record says which it is, so no field_count check.
+                FlowSetBody::TemplateSet { records } => {
+                    for t in records.iter().filter_map(TemplateRecord::definition) {
                         learned_template_ids.push(t.template_id);
                     }
                 }
@@ -696,8 +695,8 @@ impl IPFixParser {
                         learned_template_ids.push(t.template_id);
                     }
                 }
-                FlowSetBody::OptionsTemplateSet { definitions, .. } => {
-                    for t in definitions.iter() {
+                FlowSetBody::OptionsTemplateSet { records } => {
+                    for t in records.iter().filter_map(OptionsTemplateRecord::definition) {
                         learned_template_ids.push(t.template_id);
                     }
                 }
@@ -1445,6 +1444,13 @@ impl IPFixParser {
     }
 }
 
+/// One parsed Template Set record, in wire order. Mapped by each caller to
+/// the concrete public record enum for its protocol.
+enum ParsedTemplateRecord<T> {
+    Definition(T),
+    Withdrawal(u16),
+}
+
 impl FlowSetBody {
     /// Whether a `field_count` of 0 at this Template ID means a withdrawal
     /// rather than Set padding.
@@ -1477,27 +1483,35 @@ impl FlowSetBody {
         validate: fn(&T, &IPFixParser) -> bool,
         add_templates: fn(&mut IPFixParser, &[T]),
         withdraw_template: Option<fn(&mut IPFixParser, u16)>,
-    ) -> IResult<&'a [u8], (Vec<T>, Vec<u16>)>
+    ) -> IResult<&'a [u8], Vec<ParsedTemplateRecord<T>>>
     where
         T: Clone + HasTemplateId,
         F: Fn(&'a [u8]) -> IResult<&'a [u8], T>,
     {
         let (i, templates) = many0(complete(parse_fn))(i)?;
 
-        let mut withdrawals: Vec<u16> = Vec::new();
-        if let Some(withdraw_fn) = withdraw_template {
-            for t in &templates {
-                // Set padding is zero octets (RFC 7011 Section 3.3.1), so it
+        // One pass, in wire order. RFC 7011 Section 8.1: "the Templates and
+        // Template Withdrawals shall be interpreted as taking effect in the
+        // order in which they appear", so the order has to survive into the
+        // parsed representation -- grouping by kind would invert the meaning of
+        // a Set that withdraws an ID and then redefines it.
+        let mut records: Vec<ParsedTemplateRecord<T>> = Vec::with_capacity(templates.len());
+        let mut definitions: Vec<T> = Vec::new();
+
+        for t in &templates {
+            if t.field_count() == 0 {
+                // Set padding is zero octets (RFC 7011 Section 3.3.1) and so
                 // decodes to the same shape as a withdrawal; `is_withdrawal_id`
-                // is what tells them apart.
-                if t.field_count() == 0 && Self::is_withdrawal_id(t.template_id()) {
-                    let id = t.template_id();
+                // tells them apart. Padding is dropped.
+                if !Self::is_withdrawal_id(t.template_id()) {
+                    continue;
+                }
+                let id = t.template_id();
+                if let Some(withdraw_fn) = withdraw_template {
                     // A withdrawal the same Set immediately redefines is not
-                    // acted on: the new definition replaces the old one anyway,
-                    // and draining the pending flows would lose records that
-                    // are replayable against it. The withdraw-all sentinels
-                    // always take effect. It is still reported, because the
-                    // wire said so and re-export must say so too.
+                    // acted on: the definition replaces the old one anyway, and
+                    // draining the pending flows would lose records replayable
+                    // against it. The withdraw-all sentinels always apply.
                     let has_redefinition = id != DATA_TEMPLATE_IPFIX_ID
                         && id != OPTIONS_TEMPLATE_IPFIX_ID
                         && templates
@@ -1506,17 +1520,17 @@ impl FlowSetBody {
                     if !has_redefinition {
                         withdraw_fn(parser, id);
                     }
-                    withdrawals.push(id);
+                    records.push(ParsedTemplateRecord::Withdrawal(id));
                 }
+                // With no withdrawal mechanism (NetFlow v9, RFC 3954) a Field
+                // Count of 0 is simply invalid, so the record is dropped.
+            } else if validate(t, parser) {
+                definitions.push(t.clone());
+                records.push(ParsedTemplateRecord::Definition(t.clone()));
             }
         }
 
-        let definitions: Vec<T> = templates
-            .into_iter()
-            .filter(|t| t.field_count() > 0 && validate(t, parser))
-            .collect();
-
-        if definitions.is_empty() && withdrawals.is_empty() {
+        if records.is_empty() {
             return Err(nom::Err::Error(nom::error::Error::new(
                 i,
                 nom::error::ErrorKind::Verify,
@@ -1525,7 +1539,7 @@ impl FlowSetBody {
         if !definitions.is_empty() {
             add_templates(parser, &definitions);
         }
-        Ok((i, (definitions, withdrawals)))
+        Ok((i, records))
     }
 
     pub(super) fn parse<'a>(
@@ -1535,7 +1549,7 @@ impl FlowSetBody {
     ) -> IResult<&'a [u8], FlowSetBody> {
         match id {
             DATA_TEMPLATE_IPFIX_ID => {
-                let (i, (definitions, withdrawals)) = Self::parse_templates(
+                let (i, records) = Self::parse_templates(
                     i,
                     parser,
                     Template::parse,
@@ -1546,13 +1560,22 @@ impl FlowSetBody {
                 Ok((
                     i,
                     FlowSetBody::TemplateSet {
-                        definitions,
-                        withdrawals,
+                        records: records
+                            .into_iter()
+                            .map(|r| match r {
+                                ParsedTemplateRecord::Definition(t) => {
+                                    TemplateRecord::Definition(t)
+                                }
+                                ParsedTemplateRecord::Withdrawal(id) => {
+                                    TemplateRecord::Withdrawal(id)
+                                }
+                            })
+                            .collect(),
                     },
                 ))
             }
             DATA_TEMPLATE_V9_ID => {
-                let (i, (definitions, _)) = Self::parse_templates(
+                let (i, records) = Self::parse_templates(
                     i,
                     parser,
                     V9Template::parse,
@@ -1576,8 +1599,15 @@ impl FlowSetBody {
                     |parser, templates| parser.add_v9_templates(templates),
                     None, // V9 doesn't support template withdrawal
                 )?;
-                // RFC 3954 has no withdrawal mechanism, so a V9-style
-                // Template Set cannot carry one.
+                // RFC 3954 has no withdrawal mechanism, so these records can
+                // only be definitions.
+                let definitions: Vec<_> = records
+                    .into_iter()
+                    .filter_map(|r| match r {
+                        ParsedTemplateRecord::Definition(t) => Some(t),
+                        ParsedTemplateRecord::Withdrawal(_) => None,
+                    })
+                    .collect();
                 Ok((
                     i,
                     match definitions.len() {
@@ -1591,7 +1621,7 @@ impl FlowSetBody {
                 ))
             }
             OPTIONS_TEMPLATE_V9_ID => {
-                let (i, (definitions, _)) = Self::parse_templates(
+                let (i, records) = Self::parse_templates(
                     i,
                     parser,
                     V9OptionsTemplate::parse,
@@ -1617,8 +1647,15 @@ impl FlowSetBody {
                     |parser, templates| parser.add_v9_options_templates(templates),
                     None, // V9 doesn't support template withdrawal
                 )?;
-                // RFC 3954 has no withdrawal mechanism, so a V9-style
-                // Template Set cannot carry one.
+                // RFC 3954 has no withdrawal mechanism, so these records can
+                // only be definitions.
+                let definitions: Vec<_> = records
+                    .into_iter()
+                    .filter_map(|r| match r {
+                        ParsedTemplateRecord::Definition(t) => Some(t),
+                        ParsedTemplateRecord::Withdrawal(_) => None,
+                    })
+                    .collect();
                 Ok((
                     i,
                     match definitions.len() {
@@ -1632,7 +1669,7 @@ impl FlowSetBody {
                 ))
             }
             OPTIONS_TEMPLATE_IPFIX_ID => {
-                let (i, (definitions, withdrawals)) = Self::parse_templates(
+                let (i, records) = Self::parse_templates(
                     i,
                     parser,
                     OptionsTemplate::parse,
@@ -1645,8 +1682,17 @@ impl FlowSetBody {
                 Ok((
                     i,
                     FlowSetBody::OptionsTemplateSet {
-                        definitions,
-                        withdrawals,
+                        records: records
+                            .into_iter()
+                            .map(|r| match r {
+                                ParsedTemplateRecord::Definition(t) => {
+                                    OptionsTemplateRecord::Definition(t)
+                                }
+                                ParsedTemplateRecord::Withdrawal(id) => {
+                                    OptionsTemplateRecord::Withdrawal(id)
+                                }
+                            })
+                            .collect(),
                     },
                 ))
             }
@@ -1662,8 +1708,8 @@ impl FlowSetBody {
                         &[] as &[u8],
                         FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
                             id,
-                            Vec::new(),
-                            false,
+                            i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                            i.len() > parser.max_error_sample_size,
                         )),
                     ));
                 }
@@ -1702,8 +1748,8 @@ impl FlowSetBody {
                             i,
                             FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
                                 id,
-                                Vec::new(),
-                                false,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
                             )),
                         ));
                     }
@@ -1728,6 +1774,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::OptionsData(data)));
                 }
 
@@ -1745,6 +1801,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::V9Data(data)));
                 }
 
@@ -1762,6 +1828,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::V9OptionsData(data)));
                 }
 
@@ -1795,8 +1871,8 @@ impl FlowSetBody {
                             i,
                             FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
                                 id,
-                                Vec::new(),
-                                false,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
                             )),
                         ));
                     }
@@ -1814,6 +1890,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::OptionsData(data)));
                 }
                 if let Some(template) = parser.fetch_v9_template_from_store(id) {
@@ -1824,6 +1910,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::V9Data(data)));
                 }
                 if let Some(template) = parser.fetch_v9_options_template_from_store(id) {
@@ -1834,6 +1930,16 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                i[..i.len().min(parser.max_error_sample_size)].to_vec(),
+                                i.len() > parser.max_error_sample_size,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::V9OptionsData(data)));
                 }
 

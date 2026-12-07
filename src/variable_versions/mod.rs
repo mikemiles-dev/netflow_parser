@@ -189,38 +189,54 @@ pub(crate) fn calculate_padding(body_size: usize) -> &'static [u8] {
     &PADDING[..padding_len]
 }
 
-/// Alignment padding for a Set body, bounded by the smallest record it holds.
+/// Alignment padding for a Set body, bounded by the smallest record it may hold.
 ///
 /// [RFC 7011 section 3.3.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-3.3.1):
 /// "The padding length MUST be shorter than any allowable record in this Set."
-/// That rule is what lets a Collecting Process tell padding from records at
-/// all — the format carries no marker, so the only guarantee is that padding
-/// is too short to be a record.
+/// That rule is the only thing letting a Collecting Process tell padding from
+/// records, because the format carries no marker for it.
 ///
-/// Padding to a 4-octet boundary unconditionally breaks it whenever a record
-/// can be 3 octets or fewer. A Set holding one record of a single
-/// variable-length field, for instance, has a minimum record of 1 octet (the
-/// length prefix alone, for a zero-length value), so 3 octets of padding
-/// re-parse as three more records. Such a Set simply cannot be padded.
+/// `min_record_size` must bound the *smallest* record, not the average. An
+/// earlier version compared against the mean, which is unsound in exactly the
+/// wrong direction: a Set holding a 1-octet and a 10-octet record has a mean of
+/// 5, so a padding octet passed the check and then re-parsed as a third record.
 ///
-/// `record_count` of 0 means no record bounds the padding, so the plain
+/// A `min_record_size` of 0 means no record bounds the padding, so the plain
 /// alignment applies.
 pub(crate) fn calculate_padding_bounded(
     body_size: usize,
-    record_count: usize,
+    min_record_size: usize,
 ) -> &'static [u8] {
     let padding = calculate_padding(body_size);
-    if record_count == 0 {
-        return padding;
-    }
-    // Records may differ in length, so the mean is an upper bound on the
-    // smallest one — using it keeps the result conservative.
-    let mean_record = body_size / record_count;
-    if padding.len() < mean_record {
+    if min_record_size == 0 || padding.len() < min_record_size {
         padding
     } else {
         &[]
     }
+}
+
+/// Smallest record a Set with these declared field widths can hold.
+///
+/// A variable-length field contributes 1 octet at minimum: the length prefix
+/// alone, for a zero-length value. A fixed field contributes its width. With no
+/// declared widths every field is fixed and every record is the same size, so
+/// the body divides evenly by the record count.
+pub(crate) fn min_record_size(
+    template_field_lengths: &[u16],
+    body_size: usize,
+    record_count: usize,
+) -> usize {
+    if template_field_lengths.is_empty() {
+        return if record_count == 0 {
+            0
+        } else {
+            body_size / record_count
+        };
+    }
+    template_field_lengths
+        .iter()
+        .map(|&len| if len == u16::MAX { 1 } else { usize::from(len) })
+        .sum()
 }
 
 /// Helper to get a valid template from an LRU cache, checking TTL if configured.

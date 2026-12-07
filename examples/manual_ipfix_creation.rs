@@ -8,6 +8,7 @@ use netflow_parser::variable_versions::field_value::FieldValue;
 use netflow_parser::variable_versions::ipfix::lookup::{IANAIPFixField, IPFixField};
 use netflow_parser::variable_versions::ipfix::{
     Data, FlowSet, FlowSetBody, FlowSetHeader, Header, IPFix, Template, TemplateField,
+    TemplateRecord,
 };
 use std::net::Ipv4Addr;
 
@@ -59,8 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             length: 16,
         },
         body: FlowSetBody::TemplateSet {
-            definitions: vec![template.clone()],
-            withdrawals: vec![],
+            records: vec![TemplateRecord::Definition(template.clone())],
         },
     };
 
