@@ -14,102 +14,104 @@ expression: result
           header_id: 2
           length: 100
         body:
-          Template:
-            template_id: 307
-            field_count: 23
-            fields:
-              - field_type_number: 8
-                field_length: 4
-                field_type:
-                  IANA: SourceIpv4address
-              - field_type_number: 12
-                field_length: 4
-                field_type:
-                  IANA: DestinationIpv4address
-              - field_type_number: 5
-                field_length: 1
-                field_type:
-                  IANA: IpClassOfService
-              - field_type_number: 4
-                field_length: 1
-                field_type:
-                  IANA: ProtocolIdentifier
-              - field_type_number: 7
-                field_length: 2
-                field_type:
-                  IANA: SourceTransportPort
-              - field_type_number: 11
-                field_length: 2
-                field_type:
-                  IANA: DestinationTransportPort
-              - field_type_number: 32
-                field_length: 2
-                field_type:
-                  IANA: IcmpTypeCodeIpv4
-              - field_type_number: 10
-                field_length: 4
-                field_type:
-                  IANA: IngressInterface
-              - field_type_number: 16
-                field_length: 4
-                field_type:
-                  IANA: BgpSourceAsNumber
-              - field_type_number: 17
-                field_length: 4
-                field_type:
-                  IANA: BgpDestinationAsNumber
-              - field_type_number: 18
-                field_length: 4
-                field_type:
-                  IANA: BgpNextHopIpv4address
-              - field_type_number: 14
-                field_length: 4
-                field_type:
-                  IANA: EgressInterface
-              - field_type_number: 1
-                field_length: 4
-                field_type:
-                  IANA: OctetDeltaCount
-              - field_type_number: 2
-                field_length: 4
-                field_type:
-                  IANA: PacketDeltaCount
-              - field_type_number: 22
-                field_length: 4
-                field_type:
-                  IANA: FlowStartSysUpTime
-              - field_type_number: 21
-                field_length: 4
-                field_type:
-                  IANA: FlowEndSysUpTime
-              - field_type_number: 15
-                field_length: 4
-                field_type:
-                  IANA: IpNextHopIpv4address
-              - field_type_number: 9
-                field_length: 1
-                field_type:
-                  IANA: SourceIpv4prefixLength
-              - field_type_number: 13
-                field_length: 1
-                field_type:
-                  IANA: DestinationIpv4prefixLength
-              - field_type_number: 6
-                field_length: 1
-                field_type:
-                  IANA: TcpControlBits
-              - field_type_number: 60
-                field_length: 1
-                field_type:
-                  IANA: IpVersion
-              - field_type_number: 152
-                field_length: 8
-                field_type:
-                  IANA: FlowStartMilliseconds
-              - field_type_number: 153
-                field_length: 8
-                field_type:
-                  IANA: FlowEndMilliseconds
+          TemplateSet:
+            definitions:
+              - template_id: 307
+                field_count: 23
+                fields:
+                  - field_type_number: 8
+                    field_length: 4
+                    field_type:
+                      IANA: SourceIpv4address
+                  - field_type_number: 12
+                    field_length: 4
+                    field_type:
+                      IANA: DestinationIpv4address
+                  - field_type_number: 5
+                    field_length: 1
+                    field_type:
+                      IANA: IpClassOfService
+                  - field_type_number: 4
+                    field_length: 1
+                    field_type:
+                      IANA: ProtocolIdentifier
+                  - field_type_number: 7
+                    field_length: 2
+                    field_type:
+                      IANA: SourceTransportPort
+                  - field_type_number: 11
+                    field_length: 2
+                    field_type:
+                      IANA: DestinationTransportPort
+                  - field_type_number: 32
+                    field_length: 2
+                    field_type:
+                      IANA: IcmpTypeCodeIpv4
+                  - field_type_number: 10
+                    field_length: 4
+                    field_type:
+                      IANA: IngressInterface
+                  - field_type_number: 16
+                    field_length: 4
+                    field_type:
+                      IANA: BgpSourceAsNumber
+                  - field_type_number: 17
+                    field_length: 4
+                    field_type:
+                      IANA: BgpDestinationAsNumber
+                  - field_type_number: 18
+                    field_length: 4
+                    field_type:
+                      IANA: BgpNextHopIpv4address
+                  - field_type_number: 14
+                    field_length: 4
+                    field_type:
+                      IANA: EgressInterface
+                  - field_type_number: 1
+                    field_length: 4
+                    field_type:
+                      IANA: OctetDeltaCount
+                  - field_type_number: 2
+                    field_length: 4
+                    field_type:
+                      IANA: PacketDeltaCount
+                  - field_type_number: 22
+                    field_length: 4
+                    field_type:
+                      IANA: FlowStartSysUpTime
+                  - field_type_number: 21
+                    field_length: 4
+                    field_type:
+                      IANA: FlowEndSysUpTime
+                  - field_type_number: 15
+                    field_length: 4
+                    field_type:
+                      IANA: IpNextHopIpv4address
+                  - field_type_number: 9
+                    field_length: 1
+                    field_type:
+                      IANA: SourceIpv4prefixLength
+                  - field_type_number: 13
+                    field_length: 1
+                    field_type:
+                      IANA: DestinationIpv4prefixLength
+                  - field_type_number: 6
+                    field_length: 1
+                    field_type:
+                      IANA: TcpControlBits
+                  - field_type_number: 60
+                    field_length: 1
+                    field_type:
+                      IANA: IpVersion
+                  - field_type_number: 152
+                    field_length: 8
+                    field_type:
+                      IANA: FlowStartMilliseconds
+                  - field_type_number: 153
+                    field_length: 8
+                    field_type:
+                      IANA: FlowEndMilliseconds
+            withdrawals: []
 - IPFix:
     header:
       version: 10

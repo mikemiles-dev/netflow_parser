@@ -38,22 +38,29 @@ fn withdrawal_of(id: u16) -> Vec<u8> {
     s
 }
 
-fn template_ids_in_bodies(packets: &[NetflowPacket]) -> Vec<(u16, u16)> {
-    packets
+/// Definitions and withdrawals, separately — the representation no longer
+/// allows one to be read as the other, so these cannot be conflated.
+fn definitions_and_withdrawals(packets: &[NetflowPacket]) -> (Vec<u16>, Vec<u16>) {
+    let mut defs = Vec::new();
+    let mut wds = Vec::new();
+    for fs in packets
         .iter()
         .filter_map(|p| match p {
             NetflowPacket::IPFix(i) => Some(i),
             _ => None,
         })
         .flat_map(|i| i.flowsets.iter())
-        .flat_map(|fs| match &fs.body {
-            FlowSetBody::Template(t) => vec![(t.template_id, t.field_count)],
-            FlowSetBody::Templates(ts) => {
-                ts.iter().map(|t| (t.template_id, t.field_count)).collect()
-            }
-            _ => vec![],
-        })
-        .collect()
+    {
+        if let FlowSetBody::TemplateSet {
+            definitions,
+            withdrawals,
+        } = &fs.body
+        {
+            defs.extend(definitions.iter().map(|t| t.template_id));
+            wds.extend(withdrawals.iter().copied());
+        }
+    }
+    (defs, wds)
 }
 
 /// The withdrawal has to reach the parsed body, or a re-exporting collector
@@ -73,9 +80,9 @@ fn a_withdrawal_survives_re_export() {
     assert!(result.error.is_none(), "{:?}", result.error);
 
     assert_eq!(
-        template_ids_in_bodies(&result.packets),
-        vec![(300, 0)],
-        "the withdrawal must appear in the body"
+        definitions_and_withdrawals(&result.packets),
+        (vec![], vec![300]),
+        "the withdrawal must appear in the body, and as a withdrawal"
     );
 
     let NetflowPacket::IPFix(packet) = &result.packets[0] else {
@@ -113,8 +120,8 @@ fn set_padding_is_not_mistaken_for_a_withdrawal() {
     assert!(result.error.is_none(), "{:?}", result.error);
 
     assert_eq!(
-        template_ids_in_bodies(&result.packets),
-        vec![(300, 1)],
+        definitions_and_withdrawals(&result.packets),
+        (vec![300], vec![]),
         "only the real definition belongs in the body; padding is not a withdrawal"
     );
     assert!(parser.ipfix_template_ids().contains(&300));
@@ -144,9 +151,9 @@ fn a_withdrawal_and_a_definition_both_reach_the_body() {
     let result = parser.parse_bytes(&message(&set));
     assert!(result.error.is_none(), "{:?}", result.error);
     assert_eq!(
-        template_ids_in_bodies(&result.packets),
-        vec![(300, 0), (301, 1)],
-        "both records, in wire order"
+        definitions_and_withdrawals(&result.packets),
+        (vec![301], vec![300]),
+        "the definition and the withdrawal, each in its own field"
     );
     assert!(parser.ipfix_template_ids().contains(&301));
 }

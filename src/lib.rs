@@ -2060,19 +2060,13 @@ impl NetflowParser {
             NetflowPacket::IPFix(ipfix) => {
                 for fs in &ipfix.flowsets {
                     match &fs.body {
-                        // Withdrawals (field_count 0) are kept in the body so
-                        // a re-exporting collector can propagate them, but a
-                        // withdrawal is not a template being learned.
-                        variable_versions::ipfix::FlowSetBody::Template(t) => {
-                            if t.field_count > 0 {
-                                self.template_hooks.trigger(&TemplateEvent::Learned {
-                                    template_id: Some(t.template_id),
-                                    protocol: TemplateProtocol::Ipfix,
-                                });
-                            }
-                        }
-                        variable_versions::ipfix::FlowSetBody::Templates(ts) => {
-                            for t in ts.iter().filter(|t| t.field_count > 0) {
+                        // Withdrawals live in their own field of the Set, so
+                        // `definitions` cannot contain one and needs no check.
+                        variable_versions::ipfix::FlowSetBody::TemplateSet {
+                            definitions,
+                            ..
+                        } => {
+                            for t in definitions.iter() {
                                 self.template_hooks.trigger(&TemplateEvent::Learned {
                                     template_id: Some(t.template_id),
                                     protocol: TemplateProtocol::Ipfix,
@@ -2093,14 +2087,11 @@ impl NetflowParser {
                                 });
                             }
                         }
-                        variable_versions::ipfix::FlowSetBody::OptionsTemplate(t) => {
-                            self.template_hooks.trigger(&TemplateEvent::Learned {
-                                template_id: Some(t.template_id),
-                                protocol: TemplateProtocol::Ipfix,
-                            });
-                        }
-                        variable_versions::ipfix::FlowSetBody::OptionsTemplates(ts) => {
-                            for t in ts {
+                        variable_versions::ipfix::FlowSetBody::OptionsTemplateSet {
+                            definitions,
+                            ..
+                        } => {
+                            for t in definitions.iter() {
                                 self.template_hooks.trigger(&TemplateEvent::Learned {
                                     template_id: Some(t.template_id),
                                     protocol: TemplateProtocol::Ipfix,

@@ -14,22 +14,24 @@ expression: "NetflowParser::default().parse_bytes(&packet).packets"
           header_id: 2
           length: 20
         body:
-          Template:
-            template_id: 256
-            field_count: 3
-            fields:
-              - field_type_number: 8
-                field_length: 4
-                field_type:
-                  IANA: SourceIpv4address
-              - field_type_number: 12
-                field_length: 4
-                field_type:
-                  IANA: DestinationIpv4address
-              - field_type_number: 2
-                field_length: 4
-                field_type:
-                  IANA: PacketDeltaCount
+          TemplateSet:
+            definitions:
+              - template_id: 256
+                field_count: 3
+                fields:
+                  - field_type_number: 8
+                    field_length: 4
+                    field_type:
+                      IANA: SourceIpv4address
+                  - field_type_number: 12
+                    field_length: 4
+                    field_type:
+                      IANA: DestinationIpv4address
+                  - field_type_number: 2
+                    field_length: 4
+                    field_type:
+                      IANA: PacketDeltaCount
+            withdrawals: []
       - header:
           header_id: 256
           length: 28

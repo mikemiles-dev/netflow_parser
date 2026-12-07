@@ -58,7 +58,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             header_id: 2, // Template FlowSet ID
             length: 16,
         },
-        body: FlowSetBody::Template(template.clone()),
+        body: FlowSetBody::TemplateSet {
+            definitions: vec![template.clone()],
+            withdrawals: vec![],
+        },
     };
 
     // Create data flowset with actual flow records

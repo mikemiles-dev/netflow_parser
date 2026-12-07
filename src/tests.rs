@@ -236,7 +236,7 @@ mod base_tests {
         let template_result = parser.parse_bytes(&template);
         assert!(template_result.error.is_none());
         assert!(template_result.packets.iter().any(|packet| {
-            matches!(packet, NetflowPacket::IPFix(packet) if packet.flowsets.iter().any(|flowset| matches!(flowset.body, FlowSetBody::Template(_) | FlowSetBody::Templates(_))))
+            matches!(packet, NetflowPacket::IPFix(packet) if packet.flowsets.iter().any(|flowset| matches!(&flowset.body, FlowSetBody::TemplateSet { definitions, .. } if !definitions.is_empty())))
         }));
 
         let data_result = parser.parse_bytes(&data);
