@@ -857,6 +857,7 @@ mod common_tests {
                 },
                 body: V9FlowSetBody::Data(V9Data {
                     padding: vec![],
+                    template_field_lengths: vec![],
                     fields: vec![Vec::from([
                         (
                             V9Field::Ipv4SrcAddr,
@@ -1032,6 +1033,7 @@ mod common_tests {
                 },
                 body: V9FlowSetBody::Data(V9Data {
                     padding: vec![],
+                    template_field_lengths: vec![],
                     fields: vec![Vec::from([
                         (
                             V9Field::Ipv4SrcAddr,
@@ -1089,6 +1091,7 @@ mod common_tests {
                 },
                 body: V9FlowSetBody::Data(V9Data {
                     padding: vec![],
+                    template_field_lengths: vec![],
                     fields: vec![Vec::from([
                         (
                             V9Field::Ipv4SrcAddr,
@@ -1209,6 +1212,7 @@ mod common_tests {
                 },
                 body: V9FlowSetBody::Data(V9Data {
                     padding: vec![],
+                    template_field_lengths: vec![],
                     fields: vec![Vec::from([(
                         V9Field::Ipv4SrcAddr,
                         FieldValue::Ip4Addr(Ipv4Addr::new(10, 0, 0, 1)),
@@ -1333,6 +1337,7 @@ mod common_tests {
                 },
                 body: IPFixFlowSetBody::V9Data(V9Data {
                     padding: vec![],
+                    template_field_lengths: vec![],
                     fields: vec![Vec::from([
                         (
                             V9Field::Ipv4SrcAddr,

@@ -342,6 +342,38 @@ pub struct FlowSetHeader {
     pub length: u16,
 }
 
+/// Widths to record alongside decoded records so serialization can reproduce
+/// the wire form.
+///
+/// Takes the declared lengths as an iterator rather than a template type, so
+/// IPFIX and v9 share one implementation despite having separate
+/// `TemplateField` types.
+///
+/// Returns an empty vector when every value's in-memory width already equals
+/// its declared width and no field is variable-length — the common case, where
+/// the serializer needs no extra information.
+pub(crate) fn serialization_field_lengths<K, I>(
+    declared_lengths: I,
+    records: &[Vec<(K, FieldValue)>],
+) -> Vec<u16>
+where
+    I: Iterator<Item = u16> + Clone,
+{
+    let needs_metadata = declared_lengths.clone().any(|len| len == u16::MAX)
+        || records.iter().any(|record| {
+            record
+                .iter()
+                .zip(declared_lengths.clone())
+                .any(|((_, value), len)| value.byte_len() != usize::from(len))
+        });
+
+    if needs_metadata {
+        declared_lengths.collect()
+    } else {
+        Vec::new()
+    }
+}
+
 /// Parsed IPFIX data records decoded using an IPFIX template.
 #[derive(Debug, Clone, Serialize, Nom)]
 #[nom(ExtraArgs(template: &Template))]
@@ -353,19 +385,12 @@ pub struct Data {
     pub fields: Vec<IPFixFlowRecord>,
     #[serde(skip_serializing)]
     pub padding: Vec<u8>,
-    /// Original template field lengths, used to emit RFC 7011 variable-length
-    /// prefixes during serialization.  Not included in equality comparisons.
-    /// Only populated when the template contains variable-length fields
-    /// (field_length == 65535) to avoid unnecessary allocations.
+    /// Original template field lengths needed for lossless serialization.
+    /// Not included in equality comparisons. Populated only when a template
+    /// contains variable-length fields or a decoded value has a different
+    /// in-memory width than its wire field.
     #[serde(skip_serializing)]
-    #[nom(Value({
-        let fields = template.get_fields();
-        if fields.iter().any(|f| f.field_length == 65535) {
-            fields.iter().map(|f| f.field_length).collect::<Vec<u16>>()
-        } else {
-            Vec::new()
-        }
-    }))]
+    #[nom(Value(serialization_field_lengths(template.get_fields().iter().map(|f| f.field_length), &fields)))]
     pub(crate) template_field_lengths: Vec<u16>,
 }
 
@@ -380,17 +405,10 @@ impl Data {
     ///
     /// The resulting `Data` has no template field length metadata, so
     /// serialization via [`IPFix::to_be_bytes()`]
-    /// assumes all fields are fixed-length.  Use
-    /// [`Data::with_template_field_lengths`] when the template contains
-    /// variable-length fields (field_length == 65535).
+    /// assumes all fields use their value's natural fixed width. Use
+    /// [`Data::with_template_field_lengths`] when the template contains a
+    /// variable-length field or a different fixed wire width.
     pub fn new(fields: Vec<IPFixFlowRecord>) -> Self {
-        debug_assert!(
-            !fields.iter().any(|record| record
-                .iter()
-                .any(|(_, v)| matches!(v, FieldValue::Vec(b) if b.len() > 254))),
-            "Data::new() should not be used with fields that may need variable-length \
-             encoding; use Data::with_template_field_lengths() instead"
-        );
         Self {
             fields,
             padding: vec![],
@@ -400,13 +418,14 @@ impl Data {
 
     /// Returns `true` if this data record has variable-length field metadata.
     pub fn has_varlen_metadata(&self) -> bool {
-        !self.template_field_lengths.is_empty()
+        self.template_field_lengths.contains(&u16::MAX)
     }
 
     /// Creates a new Data instance with explicit template field lengths.
     ///
     /// Required for correct round-trip serialization when the template
-    /// contains variable-length fields (RFC 7011, field_length == 65535).
+    /// contains variable-length fields (RFC 7011, field_length == 65535) or
+    /// fixed widths that differ from the decoded value's in-memory width.
     /// Each entry in `template_field_lengths` corresponds to the template
     /// field at the same index; entries with value 65535 cause an RFC 7011
     /// variable-length prefix to be emitted during serialization.
@@ -448,18 +467,12 @@ pub struct OptionsData {
     pub fields: Vec<Vec<IPFixFieldPair>>,
     #[serde(skip_serializing)]
     pub padding: Vec<u8>,
-    /// Original template field lengths, used to emit RFC 7011 variable-length
-    /// prefixes during serialization.  Not included in equality comparisons.
-    /// Only populated when the template contains variable-length fields.
+    /// Original template field lengths needed for lossless serialization.
+    /// Not included in equality comparisons. Populated only when a template
+    /// contains variable-length fields or a decoded value has a different
+    /// in-memory width than its wire field.
     #[serde(skip_serializing)]
-    #[nom(Value({
-        let fields = template.get_fields();
-        if fields.iter().any(|f| f.field_length == 65535) {
-            fields.iter().map(|f| f.field_length).collect::<Vec<u16>>()
-        } else {
-            Vec::new()
-        }
-    }))]
+    #[nom(Value(serialization_field_lengths(template.get_fields().iter().map(|f| f.field_length), &fields)))]
     pub(crate) template_field_lengths: Vec<u16>,
 }
 
@@ -549,6 +562,7 @@ pub struct TemplateField {
 /// Shared interface for IPFIX `Template` and `OptionsTemplate`, providing
 /// field access and validation against parser configuration limits.
 pub(crate) trait CommonTemplate {
+    fn get_template_id(&self) -> u16;
     fn get_fields(&self) -> &[TemplateField];
     fn get_field_count(&self) -> u16;
     fn get_scope_field_count(&self) -> Option<u16> {
@@ -568,14 +582,18 @@ pub(crate) trait CommonTemplate {
         max_field_count: usize,
         max_template_total_size: usize,
     ) -> bool {
+        if self.get_template_id() < 256 {
+            return false;
+        }
+
         // Check field count doesn't exceed maximum
         if usize::from(self.get_field_count()) > max_field_count {
             return false;
         }
-        // Check scope field count if applicable (RFC 7011 Section 3.4.2.2:
-        // at least one scope field AND at least one non-scope field required)
+        // RFC 7011 Section 3.4.2.2 requires at least one scope field and
+        // permits every field in the Options Template to be a scope field.
         if let Some(scope_count) = self.get_scope_field_count()
-            && (scope_count == 0 || scope_count >= self.get_field_count())
+            && (scope_count == 0 || scope_count > self.get_field_count())
         {
             return false;
         }
@@ -602,6 +620,10 @@ pub(crate) trait CommonTemplate {
 }
 
 impl CommonTemplate for Template {
+    fn get_template_id(&self) -> u16 {
+        self.template_id
+    }
+
     fn get_fields(&self) -> &[TemplateField] {
         &self.fields
     }
@@ -612,6 +634,10 @@ impl CommonTemplate for Template {
 }
 
 impl CommonTemplate for OptionsTemplate {
+    fn get_template_id(&self) -> u16 {
+        self.template_id
+    }
+
     fn get_fields(&self) -> &[TemplateField] {
         &self.fields
     }

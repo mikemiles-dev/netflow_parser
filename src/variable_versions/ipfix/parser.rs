@@ -4,6 +4,7 @@
 //! Parsing impl blocks for IPFIX types (FlowSetBody, FieldParser, TemplateField, etc.)
 //! are also defined here.
 
+use super::types::serialization_field_lengths;
 use super::{
     CommonTemplate, DATA_TEMPLATE_IPFIX_ID, DEFAULT_MAX_TEMPLATE_CACHE_SIZE, Data, FieldParser,
     FlowSet, FlowSetBody, FlowSetHeader, IPFix, IPFixFieldPair, IPFixParser, MAX_FIELD_COUNT,
@@ -1551,7 +1552,13 @@ impl FlowSetBody {
                     // V9 does not support variable-length fields. Individual
                     // zero-length fields are safe when the complete record has
                     // a nonzero size.
-                    usize::from(t.field_count) <= p.max_field_count
+                    //
+                    // The reserved-ID gate must match `is_valid_with_limits`,
+                    // which the secondary store's read-through uses. Accepting
+                    // an ID the restore path rejects would persist a template
+                    // that can never be restored.
+                    t.template_id >= 256
+                        && usize::from(t.field_count) <= p.max_field_count
                         && !t.fields.is_empty()
                         && t.fields.iter().all(|f| f.field_length != 65535)
                         && t.get_total_size() > 0
@@ -1569,7 +1576,11 @@ impl FlowSetBody {
                 |t: &V9OptionsTemplate, p: &IPFixParser| {
                     let scope_count = usize::from(t.options_scope_length / 4);
                     let option_count = usize::from(t.options_length / 4);
-                    t.options_scope_length.is_multiple_of(4)
+                    // Reserved-ID gate kept in step with `is_valid_with_limits`,
+                    // which the store read-through uses; see the data-template
+                    // validator above.
+                    t.template_id >= 256
+                        && t.options_scope_length.is_multiple_of(4)
                         && t.options_length.is_multiple_of(4)
                         && scope_count > 0
                         && scope_count <= p.max_field_count
@@ -1596,6 +1607,22 @@ impl FlowSetBody {
             ),
             // Parse Data
             _ => {
+                // An empty body carries no records whatever template it
+                // names, so it is undecodable without needing one -- caching it
+                // for replay would retry it forever. A body that is merely too
+                // short for a single record needs the template to detect, and
+                // is handled after the parse below.
+                if id > 255 && i.is_empty() {
+                    return Ok((
+                        &[] as &[u8],
+                        FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                            id,
+                            Vec::new(),
+                            false,
+                        )),
+                    ));
+                }
+
                 // Definition installation keeps these physical caches disjoint by
                 // Template ID, so this probe order selects representation rather
                 // than resolving competing owners.
@@ -1618,6 +1645,23 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    // A Data Set declaring records but yielding none -- an
+                    // empty body, or one too short to hold a single record --
+                    // is malformed. Decoding it to a record-free `Data` was a
+                    // successful parse of nothing that the serializer then
+                    // refused, so parse and serialize disagreed about the same
+                    // Set. Report it as undecodable instead; it is malformed on
+                    // its own, and the Sets beside it still decode.
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                Vec::new(),
+                                false,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::Data(data)));
                 }
 
@@ -1694,6 +1738,23 @@ impl FlowSetBody {
                         parser.max_records_per_flowset,
                         &mut parser.decoded_output_budget,
                     )?;
+                    // A Data Set declaring records but yielding none -- an
+                    // empty body, or one too short to hold a single record --
+                    // is malformed. Decoding it to a record-free `Data` was a
+                    // successful parse of nothing that the serializer then
+                    // refused, so parse and serialize disagreed about the same
+                    // Set. Report it as undecodable instead; it is malformed on
+                    // its own, and the Sets beside it still decode.
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                Vec::new(),
+                                false,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::Data(data)));
                 }
                 if let Some(template) = parser.fetch_ipfix_options_template_from_store(id) {
@@ -1780,15 +1841,6 @@ impl OptionsTemplate {
     }
 }
 
-/// Collect template field lengths only when at least one field is variable-length.
-fn collect_varlen_field_lengths(fields: &[TemplateField]) -> Vec<u16> {
-    if fields.iter().any(|f| f.field_length == 65535) {
-        fields.iter().map(|f| f.field_length).collect()
-    } else {
-        Vec::new()
-    }
-}
-
 impl Data {
     pub(super) fn parse_with_registry_and_budget<'a>(
         i: &'a [u8],
@@ -1797,7 +1849,6 @@ impl Data {
         max_records: usize,
         budget: &mut DecodedOutputBudget,
     ) -> IResult<&'a [u8], Self> {
-        let template_field_lengths = collect_varlen_field_lengths(template.get_fields());
         let (i, fields) = FieldParser::parse_with_registry_and_budget(
             i,
             template,
@@ -1805,6 +1856,10 @@ impl Data {
             max_records,
             budget,
         )?;
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {
@@ -1821,10 +1876,13 @@ impl Data {
         template: &Template,
         limits: crate::DecodedOutputLimits,
     ) -> IResult<&'a [u8], Self> {
-        let template_field_lengths = collect_varlen_field_lengths(template.get_fields());
         let mut budget = limits.budget();
         let (i, fields) =
             FieldParser::parse_with_budget(i, template, limits.max_records(), &mut budget)?;
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {
@@ -1844,7 +1902,6 @@ impl OptionsData {
         max_records: usize,
         budget: &mut DecodedOutputBudget,
     ) -> IResult<&'a [u8], Self> {
-        let template_field_lengths = collect_varlen_field_lengths(template.get_fields());
         let (i, fields) = FieldParser::parse_with_registry_and_budget(
             i,
             template,
@@ -1852,6 +1909,10 @@ impl OptionsData {
             max_records,
             budget,
         )?;
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {
@@ -1868,10 +1929,13 @@ impl OptionsData {
         template: &OptionsTemplate,
         limits: crate::DecodedOutputLimits,
     ) -> IResult<&'a [u8], Self> {
-        let template_field_lengths = collect_varlen_field_lengths(template.get_fields());
         let mut budget = limits.budget();
         let (i, fields) =
             FieldParser::parse_with_budget(i, template, limits.max_records(), &mut budget)?;
+        let template_field_lengths = serialization_field_lengths(
+            template.get_fields().iter().map(|f| f.field_length),
+            &fields,
+        );
         Ok((
             i,
             Self {

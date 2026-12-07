@@ -3,6 +3,7 @@
 //! Type definitions live in the parent `ipfix` module (`mod.rs`).
 
 use super::{FlowSetBody, IPFix, TemplateField, calculate_padding};
+use crate::variable_versions::field_value::{DataNumber, FieldValue};
 use crate::variable_versions::v9::ScopeDataField as V9ScopeDataField;
 
 /// Write an RFC 7011 Section 7 variable-length encoding prefix.
@@ -36,8 +37,10 @@ fn write_varlen_prefix(
 }
 
 /// Serialize IPFIX or V9 data fields into `result`, emitting RFC 7011
-/// variable-length prefixes for any field whose template length is 65535.
-fn serialize_data_fields(
+/// variable-length prefixes for any field whose template length is 65535, and
+/// narrowing a value whose in-memory width exceeds the width its template
+/// declared (reduced-size encoding, RFC 7011 Section 6.2).
+pub(crate) fn serialize_data_fields(
     result: &mut Vec<u8>,
     fields: &[Vec<(
         impl std::fmt::Debug,
@@ -59,7 +62,23 @@ fn serialize_data_fields(
             if is_varlen {
                 write_varlen_prefix(result, v.byte_len())?;
             }
-            v.write_be_bytes(result)?;
+            match (v, template_field_lengths.get(idx).copied()) {
+                (FieldValue::DataNumber(DataNumber::U64(value)), Some(width @ 5..=7)) => {
+                    let bytes = value.to_be_bytes();
+                    let start = bytes.len() - usize::from(width);
+                    if bytes[..start].iter().any(|byte| *byte != 0) {
+                        return Err(format!(
+                            "unsigned value {value} does not fit in {width} octets"
+                        )
+                        .into());
+                    }
+                    result.extend_from_slice(&bytes[start..]);
+                }
+                (FieldValue::Float64(value), Some(4)) => {
+                    result.extend_from_slice(&(*value as f32).to_be_bytes());
+                }
+                _ => v.write_be_bytes(result)?,
+            }
         }
     }
     Ok(())
@@ -215,11 +234,7 @@ impl IPFix {
             }
             FlowSetBody::V9Data(data) => {
                 let mut result = Vec::new();
-                for item in data.fields.iter() {
-                    for (_, v) in item.iter() {
-                        v.write_be_bytes(&mut result)?;
-                    }
-                }
+                serialize_data_fields(&mut result, &data.fields, &data.template_field_lengths)?;
                 let content_len = result.len();
                 let padding = if data.padding.is_empty() {
                     calculate_padding(content_len)
@@ -279,6 +294,9 @@ impl IPFix {
             }
 
             let flowset_bytes = Self::serialize_flowset_body(&flow.body)?;
+            if flow.header.header_id > 255 && flowset_bytes.is_empty() {
+                return Err("IPFIX data Set must contain at least one record".into());
+            }
 
             // Compute set length from actual serialized body instead of
             // trusting flow.header.length, which can be stale when

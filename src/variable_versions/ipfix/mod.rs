@@ -34,3 +34,5 @@ pub use types::*;
 
 // Re-export parent items that parser.rs and serializer.rs need via `super::`
 pub(crate) use super::{DEFAULT_MAX_TEMPLATE_CACHE_SIZE, MAX_FIELD_COUNT, calculate_padding};
+
+pub(crate) use serializer::serialize_data_fields;

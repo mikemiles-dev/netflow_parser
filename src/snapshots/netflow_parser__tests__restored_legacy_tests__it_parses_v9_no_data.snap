@@ -30,5 +30,8 @@ expression: "NetflowParser::default().parse_bytes(&packet).packets"
           flowset_id: 258
           length: 4
         body:
-          Data:
-            fields: []
+          NoTemplate:
+            template_id: 258
+            raw_data: []
+            truncated: false
+            reason: UndecodableBody

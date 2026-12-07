@@ -62,15 +62,24 @@ impl V9 {
     /// Serialize Data flowset body to bytes
     fn serialize_data_body(data: &Data) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         let mut result = Vec::new();
-        for data_field in data.fields.iter() {
-            for (_, field_value) in data_field.iter() {
-                field_value.write_be_bytes(&mut result)?;
-            }
-        }
+        // Share the IPFIX narrowing path: a value decoded under reduced-size
+        // encoding is wider in memory than the octets it arrived in, and must
+        // be written back at the width its template declared.
+        crate::variable_versions::ipfix::serialize_data_fields(
+            &mut result,
+            &data.fields,
+            &data.template_field_lengths,
+        )?;
 
         let content_len = result.len();
-        // Auto-calculate padding if not provided (for manually created packets)
-        let padding = if data.padding.is_empty() {
+        // Replay captured padding only while it still aligns this body. The
+        // body length can change after parsing -- a caller mutating `fields`,
+        // or a reduced-size value narrowing differently -- and replaying a
+        // stale tail would emit a misaligned FlowSet. Otherwise recompute, as
+        // manually constructed packets already do.
+        let padding = if data.padding.is_empty()
+            || !(content_len + data.padding.len()).is_multiple_of(4)
+        {
             calculate_padding(content_len)
         } else {
             &data.padding[..]
@@ -140,6 +149,9 @@ impl V9 {
                 }
                 FlowSetBody::NoTemplate(_) | FlowSetBody::Empty => continue,
             };
+            if set.header.flowset_id > 255 && body_bytes.is_empty() {
+                return Err("V9 data FlowSet must contain at least one record".into());
+            }
             // Compute flowset length from actual serialized body instead
             // of trusting set.header.length, which can be stale when
             // padding was auto-calculated or the body was modified.

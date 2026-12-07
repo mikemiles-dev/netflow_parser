@@ -2,6 +2,64 @@
 
 ## Fixes
 
+* **Conformance fixes consolidated from Costa Tsaousis's audit** (#312, #314-#319,
+  #321-#324). Reported and authored by Costa; see the individual PRs for his
+  original write-ups.
+
+  * Reduced-size encoding per [RFC 7011 section 6.2](https://www.rfc-editor.org/rfc/rfc7011.html#section-6.2):
+    unsigned Information Elements sent in 5-7 octets, and a float64 sent as a
+    4-octet float32, now decode — and re-serialize at the width the template
+    declared, so a reduced value round-trips instead of widening. This holds
+    for NetFlow v9 as well as IPFIX: `v9::Data` now records the declared field
+    widths exactly as `ipfix::Data` already did, and both serializers share one
+    narrowing path.
+
+    One case is still lossy. A *variable-length* field (declared length 65535)
+    carrying reduced-size numeric data re-serializes at the decoded type's
+    width, because the declared length records the variable-length sentinel
+    rather than the width that record actually used. The value survives; the
+    byte sequence does not. Fixing it needs per-record widths rather than
+    per-template ones.
+  * `forwardingStatus` (IE 89) emitted in 2-4 octets decodes as an unsigned
+    value rather than falling through to the catch-all.
+  * `opaqueOctets` (IE 266) and its reverse counterpart are typed as octets
+    rather than text.
+  * An Options Template whose fields are *all* scope fields is accepted, per
+    RFC 7011 section 3.4.2.2. Previously at least one non-scope field was
+    required.
+  * Template definitions declaring a reserved Template ID (0-255) are dropped
+    rather than cached, for both NetFlow v9 and IPFIX, including V9-style
+    templates carried inside an IPFIX message. The export still decodes, and a
+    valid definition sharing the same Template Set is unaffected. The gate now
+    matches the one the secondary template store's read-through applies, so a
+    template cannot be accepted and persisted only to be rejected on restore
+    and become permanently unavailable.
+  * Data Sets and v9 data FlowSets that declare records but yield none —
+    whether the body is empty or merely too short to hold a single record — are
+    reported as `NoTemplateReason::UndecodableBody` rather than decoded as a
+    successful parse of nothing, and refused by the serializer so a round trip
+    cannot emit one. Only that Set is affected: the Sets beside it in the same
+    message still decode. Previously a too-short body parsed without error and
+    was then refused by the serializer, so the parser and serializer disagreed
+    about the same Set.
+  * v9 data FlowSet padding is captured in `Data::padding` instead of being
+    left unconsumed and dropped on re-export.
+  * `Data::new()` no longer asserts against a large fixed-length opaque value.
+    The assertion could not distinguish that legitimate case from the
+    variable-length footgun it was guarding, and panicked debug builds on
+    correct input.
+
+  **Behavior change:** an empty Data Set or empty v9 data FlowSet now appears
+  in `flowsets` as `FlowSetBody::NoTemplate` carrying
+  `NoTemplateReason::UndecodableBody`, where it previously decoded to a
+  record-free `Data`. It is not eligible for pending-flow replay, since no
+  template arriving later puts records into an empty body. A reserved Template
+  ID is simply absent from the cache rather than surfacing as an error.
+
+  None of the three fails the message. Each is malformed on its own, and
+  failing the message would discard the valid Sets beside it — the loss that
+  the Set-skipping behaviour below exists to prevent.
+
 * **Reject IPFIX Sets that declare an impossible length.** Set iteration
   stopped at the first Set it could not parse and then discarded the rest of
   the message without reporting anything, so a Set declaring a length below the
@@ -110,6 +168,17 @@
 * Bumped `etherparse` from 0.20 to 0.21 (dev-dependency, used by the pcap
   examples and tests).
 
+* Raised the `tokio` dev-dependency floor from 1.38 to 1.51.6, which is where
+  [RUSTSEC-2026-0386](https://rustsec.org/advisories/RUSTSEC-2026-0386)
+  (`AsyncFd::new` violates I/O safety) is fixed. `Cargo.lock` is not tracked,
+  so the floor — not a pinned lockfile — is what keeps a fresh resolve off an
+  affected version. Three further advisories in the dev-dependency graph (a
+  yanked `pin-project-lite`, an integer overflow in `BytesMut::reserve`, and an
+  invalid pointer dereference in `crossbeam-epoch`) needed no manifest change;
+  a fresh resolve already selects clean versions. No change to the published
+  library's dependencies, and the MSRV is unchanged — verified with
+  `cargo +1.88.0 check --all-features`.
+
 ## Continuous Integration
 
 * Bumped `actions-rust-lang/setup-rust-toolchain` from v1 to v2. v2 enforces
@@ -125,6 +194,15 @@
 * Dropped the explicit `package.readme` key, which cargo infers from
   `README.md` and newer cargo flags via `cargo::manual_readme`. The packaged
   manifest is unchanged.
+
+* Unpinned the `security` job's toolchain. It was pinned to 1.94.0 like the
+  build jobs, but cargo-deny 0.22.3 requires 1.95.0, so `cargo install`
+  failed and `cargo deny check` was *skipped* — the dependency audit had
+  silently stopped running while the job reported a failure, which is the
+  worse of the two failure modes. That job never compiles the crate, so it
+  has no reason to track the build toolchain; it now uses `stable` and
+  installs whatever rustc cargo-deny currently needs. The MSRV remains
+  enforced by the `msrv` job, still pinned to 1.88.0.
 
 # 1.0.6
 

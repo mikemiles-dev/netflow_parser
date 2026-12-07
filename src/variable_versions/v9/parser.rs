@@ -27,7 +27,7 @@ use crate::variable_versions::metrics::CacheMetricsInner;
 use crate::variable_versions::output_budget::PendingOutputError;
 use crate::variable_versions::template_events::TemplateProtocol;
 use crate::variable_versions::ttl::{TemplateWithTtl, TtlConfig};
-use crate::variable_versions::wire::RecordBodyKind;
+use crate::variable_versions::wire::{RecordBodyKind, is_v9_padding};
 use crate::variable_versions::{
     Config, ConfigError, DecodedOutputBudget, ParserConfig, ParserFields, PendingFlowCache,
     PendingFlowEntry, PendingFlowsConfig, PendingReplayOutcome,
@@ -820,6 +820,26 @@ impl V9Parser {
 // ---------------------------------------------------------------------------
 
 impl FlowSetBody {
+    fn parse_data<'a>(
+        i: &'a [u8],
+        parser: &mut V9Parser,
+        template: &Template,
+    ) -> IResult<&'a [u8], Data> {
+        let (remainder, mut data) = Data::parse_with_budget(
+            i,
+            template,
+            parser.max_records_per_flowset,
+            &mut parser.decoded_output_budget,
+        )?;
+        if !data.fields.is_empty()
+            && is_v9_padding(remainder.len(), usize::from(template.get_total_size()))
+        {
+            data.padding = remainder.to_vec();
+            return Ok((&[], data));
+        }
+        Ok((remainder, data))
+    }
+
     pub(super) fn parse<'a>(
         i: &'a [u8],
         parser: &mut V9Parser,
@@ -875,6 +895,22 @@ impl FlowSetBody {
                 Ok((i, FlowSetBody::OptionsTemplate(result)))
             }
             _ => {
+                // An empty body carries no records whatever template it
+                // names, so it is undecodable without needing one -- caching it
+                // for replay would retry it forever. A body that is merely too
+                // short for a single record needs the template to detect, and
+                // is handled after the parse below.
+                if id > 255 && i.is_empty() {
+                    return Ok((
+                        &[] as &[u8],
+                        FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                            id,
+                            Vec::new(),
+                            false,
+                        )),
+                    ));
+                }
+
                 // Try regular templates
                 if let Some(template) = crate::variable_versions::get_valid_template(
                     &mut parser.templates,
@@ -883,12 +919,24 @@ impl FlowSetBody {
                     &mut parser.metrics,
                 ) {
                     parser.metrics.record_hit();
-                    let (i, data) = Data::parse_with_budget(
-                        i,
-                        &template,
-                        parser.max_records_per_flowset,
-                        &mut parser.decoded_output_budget,
-                    )?;
+                    let (i, data) = Self::parse_data(i, parser, &template)?;
+                    // A data FlowSet declaring records but yielding none --
+                    // an empty body, or one too short to hold a single record
+                    // -- is malformed. Decoding it to a record-free `Data` was
+                    // a successful parse of nothing that the serializer then
+                    // refused, so parse and serialize disagreed about the same
+                    // FlowSet. Report it as undecodable instead; only this
+                    // FlowSet is affected.
+                    if data.fields.is_empty() {
+                        return Ok((
+                            i,
+                            FlowSetBody::NoTemplate(NoTemplateInfo::undecodable(
+                                id,
+                                Vec::new(),
+                                false,
+                            )),
+                        ));
+                    }
                     return Ok((i, FlowSetBody::Data(data)));
                 }
 
@@ -915,12 +963,7 @@ impl FlowSetBody {
                 // served from the hot path.
                 if let Some(template) = parser.fetch_template_from_store(id) {
                     parser.metrics.record_hit();
-                    let (i, data) = Data::parse_with_budget(
-                        i,
-                        &template,
-                        parser.max_records_per_flowset,
-                        &mut parser.decoded_output_budget,
-                    )?;
+                    let (i, data) = Self::parse_data(i, parser, &template)?;
                     return Ok((i, FlowSetBody::Data(data)));
                 }
                 if let Some(template) = parser.fetch_options_template_from_store(id) {
@@ -986,6 +1029,10 @@ impl Template {
         max_field_count: usize,
         max_template_total_size: usize,
     ) -> bool {
+        if self.template_id < 256 {
+            return false;
+        }
+
         // Check field count limit
         if usize::from(self.field_count) > max_field_count {
             return false;
@@ -1043,6 +1090,10 @@ impl OptionsTemplate {
         max_field_count: usize,
         max_template_total_size: usize,
     ) -> bool {
+        if self.template_id < 256 {
+            return false;
+        }
+
         // Scope and option lengths must be multiples of 4 (each field is type_id:u16 + length:u16)
         if !self.options_scope_length.is_multiple_of(4)
             || !self.options_length.is_multiple_of(4)

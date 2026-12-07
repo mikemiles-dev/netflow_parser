@@ -379,6 +379,13 @@ impl DataNumber {
             (3, true) => parse_i24_be(i).map(|(i, j)| (i, Self::I24(j))),
             (4, true) => parse_i32_be(i).map(|(i, j)| (i, Self::I32(j))),
             (4, false) => parse_u32_be(i).map(|(i, j)| (i, Self::U32(j))),
+            (5..=7, false) => {
+                let (i, bytes) = take(field_length)(i)?;
+                let mut value = [0u8; 8];
+                let start = value.len() - usize::from(field_length);
+                value[start..].copy_from_slice(bytes);
+                Ok((i, Self::U64(u64::from_be_bytes(value))))
+            }
             (8, false) => parse_u64_be(i).map(|(i, j)| (i, Self::U64(j))),
             (8, true) => parse_i64_be(i).map(|(i, j)| (i, Self::I64(j))),
             (16, false) => parse_u128_be(i).map(|(i, j)| (i, Self::U128(j))),
@@ -914,6 +921,10 @@ impl FieldValue {
                 let (i, status) = ForwardingStatus::parse(remaining)?;
                 (i, FieldValue::ForwardingStatus(status))
             }
+            FieldDataType::ForwardingStatus if matches!(field_length, 2..=4) => {
+                let (i, status) = DataNumber::parse(remaining, field_length, false)?;
+                (i, FieldValue::DataNumber(status))
+            }
             FieldDataType::FragmentFlags if field_length == 1 => {
                 let (i, flags) = FragmentFlags::parse(remaining)?;
                 (i, FieldValue::FragmentFlags(flags))
@@ -972,6 +983,11 @@ impl FieldValue {
             FieldDataType::Float64 if field_length == 8 => {
                 let (i, f) = f64::parse(remaining)?;
                 (i, FieldValue::Float64(f))
+            }
+            FieldDataType::Float64 if field_length == 4 => {
+                let (i, bytes) = take(4u16)(remaining)?;
+                let f = f32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                (i, FieldValue::Float64(f64::from(f)))
             }
             // Fall back to raw bytes for typed fields with unexpected length
             FieldDataType::ProtocolType
