@@ -1,4 +1,59 @@
-# 1.1.0
+# 2.0.0
+
+This release was developed as 1.1.0 and renumbered: it contains breaking
+changes, so a minor bump was wrong. The compile-breaking one is `v9::Data`,
+which gained a private field and can no longer be built with struct-literal
+syntax. Several behaviours changed as well, listed below.
+
+## Breaking Changes
+
+* **`v9::Data` can no longer be constructed with struct-literal syntax.** It
+  gained a private `template_field_lengths` field so that reduced-size values
+  re-serialize at the width their template declared. Use `Data::new(fields)`
+  instead of `Data { fields, padding }`. `ipfix::Data` already worked this way.
+
+* **`#[non_exhaustive]` added to the public wire enums and the data structs** —
+  `ipfix::FlowSetBody`, `v9::FlowSetBody`, `v9::ScopeDataField`, and `Data` and
+  `OptionsData` in both protocols. Matching on those enums now needs a wildcard
+  arm. Constructing their *variants* is unaffected, so packet building still
+  works; the header and template structs are deliberately left constructible for
+  that reason.
+
+* **A malformed Set now fails that Set, not the message.** An empty Data Set or
+  v9 data FlowSet, or one whose body is too short for a single record, appears
+  in `flowsets` as `FlowSetBody::NoTemplate` carrying
+  `NoTemplateReason::UndecodableBody`, where it previously decoded to a
+  record-free `Data`. It is excluded from pending-flow replay. The Sets beside it
+  still decode.
+
+* **Template Withdrawals appear in the parsed body.**
+  `FlowSetBody::Template`/`Templates` can contain a record with
+  `field_count == 0` and no fields, so that a re-exporting collector can
+  propagate it. **Check `field_count` before treating a record from a parsed body
+  as a usable definition.** The `TemplateEvent::Learned` hook and
+  `learned_template_ids` already do.
+
+* **`ParseResult::error` is the first error, not the last**, and `iter_packets`
+  continues past a recoverable error instead of ending the stream. A malformed
+  IPFIX message is discarded on its own and parsing resumes at the next message
+  in the datagram.
+
+* **`Data::has_varlen_metadata()` changed meaning**, from "the metadata vector is
+  non-empty" to "some field is variable-length". The vector is now populated for
+  plain width mismatches too, so the old test no longer answered the question the
+  name asks. `Data::with_template_field_lengths(fields, vec![4, 4])` previously
+  returned `true` and now returns `false`.
+
+* **Reduced-size values decode where they previously did not.** An unsigned IE in
+  5-7 octets, and a float64 in 4, now yield numbers rather than falling through
+  to `FieldValue::Vec`.
+
+* **Zero-length variable-length values are accepted** where they were previously
+  rejected, and **Set padding is suppressed when it would not be shorter than the
+  smallest record** in that Set.
+
+* **Reserved Template IDs are dropped rather than cached**, for both protocols,
+  including V9-style templates inside an IPFIX message.
 
 ## Fixes
 

@@ -83,6 +83,7 @@ pub struct FlowSetHeader {
     pub length: u16,
 }
 
+#[non_exhaustive]
 /// The payload of a V9 flowset: template definitions, data records, options, or a placeholder
 /// when the required template has not yet been received.
 #[derive(Debug, PartialEq, Clone, Serialize)]
@@ -166,6 +167,7 @@ pub struct TemplateField {
 const OPTIONS_DATA_DEFAULT_LIMIT: usize =
     crate::variable_versions::config::DEFAULT_MAX_RECORDS_PER_FLOWSET;
 
+#[non_exhaustive]
 #[derive(Debug, PartialEq, Clone, Serialize)]
 pub struct OptionsData {
     pub fields: Vec<OptionsDataFields>,
@@ -314,6 +316,7 @@ pub struct OptionsDataFields {
     pub options_fields: Vec<V9FieldPair>,
 }
 
+#[non_exhaustive]
 #[derive(Debug, PartialEq, Clone, Serialize)]
 pub enum ScopeDataField {
     System(Vec<u8>),
@@ -324,6 +327,7 @@ pub enum ScopeDataField {
     Unknown(u16, Vec<u8>),
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Nom)]
 #[nom(ExtraArgs(template: &Template))]
 pub struct Data {

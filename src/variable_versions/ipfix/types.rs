@@ -277,6 +277,7 @@ pub struct IPFix {
 
 pub use crate::variable_versions::NoTemplateInfo;
 
+#[non_exhaustive]
 /// The payload of an IPFIX flowset: template definitions, data records, options,
 /// V9-style templates/data, or a placeholder when the required template is missing.
 #[derive(Debug, PartialEq, Clone, Serialize)]
@@ -374,6 +375,7 @@ where
     }
 }
 
+#[non_exhaustive]
 /// Parsed IPFIX data records decoded using an IPFIX template.
 #[derive(Debug, Clone, Serialize, Nom)]
 #[nom(ExtraArgs(template: &Template))]
@@ -456,6 +458,7 @@ impl Data {
     }
 }
 
+#[non_exhaustive]
 /// Parsed IPFIX options data records decoded using an IPFIX options template.
 #[derive(Debug, Clone, Serialize, Nom)]
 #[nom(ExtraArgs(template: &OptionsTemplate))]
