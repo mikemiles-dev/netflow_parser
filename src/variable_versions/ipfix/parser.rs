@@ -681,11 +681,15 @@ impl IPFixParser {
                         remove_mask[i] = true;
                     }
                 }
+                // A withdrawal now appears in the body for re-export; it is
+                // not a learned template.
                 FlowSetBody::Template(t) => {
-                    learned_template_ids.push(t.template_id);
+                    if t.field_count > 0 {
+                        learned_template_ids.push(t.template_id);
+                    }
                 }
                 FlowSetBody::Templates(ts) => {
-                    for t in ts.iter() {
+                    for t in ts.iter().filter(|t| t.field_count > 0) {
                         learned_template_ids.push(t.template_id);
                     }
                 }
@@ -1450,6 +1454,19 @@ impl IPFixParser {
 }
 
 impl FlowSetBody {
+    /// Whether a `field_count` of 0 at this Template ID means a withdrawal
+    /// rather than Set padding.
+    ///
+    /// RFC 7011 Section 3.3.1 requires padding octets to be zero, so padding
+    /// decodes as Template ID 0 with field count 0 — the same shape as a
+    /// withdrawal. Template IDs 0-255 are reserved, so a withdrawal can only
+    /// name an ID of 256 or above, or one of the withdraw-all sentinels.
+    fn is_withdrawal_id(template_id: u16) -> bool {
+        template_id >= 256
+            || template_id == DATA_TEMPLATE_IPFIX_ID
+            || template_id == OPTIONS_TEMPLATE_IPFIX_ID
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn parse_templates<'a, T, F>(
         i: &'a [u8],
@@ -1475,7 +1492,7 @@ impl FlowSetBody {
         let mut had_withdrawals = false;
         if let Some(withdraw_fn) = withdraw_template {
             for t in &templates {
-                if t.field_count() == 0 {
+                if t.field_count() == 0 && Self::is_withdrawal_id(t.template_id()) {
                     let id = t.template_id();
                     // "Withdraw all" IDs (2 for data, 3 for options) always
                     // take effect regardless of other templates in the batch.
@@ -1492,27 +1509,50 @@ impl FlowSetBody {
             }
         }
 
-        // Filter to only valid templates (withdrawals will be filtered out
-        // since they have empty fields, failing the is_valid check)
-        let valid_templates: Vec<_> = templates
+        // Keep withdrawals in the parsed body, in wire order, alongside the
+        // valid definitions. They were previously dropped, so a Template Set
+        // that carried only withdrawals decoded to `Empty` and a re-exporting
+        // collector silently failed to propagate them downstream.
+        //
+        // Only definitions reach the cache. A withdrawal has no fields, so
+        // anything reading a template out of a body must check `field_count`
+        // before treating it as usable -- see the `Learned` hook and
+        // `learned_template_ids` call sites.
+        let mut definitions: Vec<T> = Vec::new();
+        let body_templates: Vec<T> = templates
             .into_iter()
-            .filter(|t| validate(t, parser))
+            .filter(|t| {
+                if t.field_count() == 0 {
+                    // A field_count of 0 is a withdrawal only for a real
+                    // Template ID, or for the withdraw-all sentinels 2 and 3.
+                    // Set padding MUST be zero octets (RFC 7011 Section 3.3.1),
+                    // so it decodes as a record with Template ID 0 and field
+                    // count 0 -- indistinguishable from a withdrawal by shape
+                    // alone. Treating padding as a withdrawal would put bogus
+                    // records into the body and re-export them.
+                    Self::is_withdrawal_id(t.template_id())
+                } else if validate(t, parser) {
+                    definitions.push(t.clone());
+                    true
+                } else {
+                    false
+                }
+            })
             .collect();
-        if valid_templates.is_empty() {
-            // If we processed withdrawals, return Empty instead of error
-            if had_withdrawals {
-                return Ok((i, FlowSetBody::Empty));
-            }
+
+        if body_templates.is_empty() {
             return Err(nom::Err::Error(nom::error::Error::new(
                 i,
                 nom::error::ErrorKind::Verify,
             )));
         }
-        // Pass slice to add_templates to clone only what's needed
-        add_templates(parser, &valid_templates);
-        match valid_templates.len() {
+        if !definitions.is_empty() {
+            add_templates(parser, &definitions);
+        }
+        let _ = had_withdrawals;
+        match body_templates.len() {
             1 => {
-                if let Some(template) = valid_templates.into_iter().next() {
+                if let Some(template) = body_templates.into_iter().next() {
                     Ok((i, single_variant(template)))
                 } else {
                     Err(nom::Err::Error(nom::error::Error::new(
@@ -1521,7 +1561,7 @@ impl FlowSetBody {
                     )))
                 }
             }
-            _ => Ok((i, multi_variant(valid_templates))),
+            _ => Ok((i, multi_variant(body_templates))),
         }
     }
 

@@ -2,6 +2,28 @@
 
 ## Fixes
 
+* **Template Withdrawals survive re-export.** A Template Set carrying a
+  withdrawal — a Template Record with a Field Count of 0, per
+  [RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)
+  — decoded to `FlowSetBody::Empty`, so a re-exporting collector silently
+  failed to propagate it downstream. Withdrawals now appear in the parsed body
+  in wire order alongside any definitions, and re-export reproduces them
+  byte-for-byte. They are still never cached as templates, and still take
+  effect on the cache as before. Reported by Costa Tsaousis (#320).
+
+  **Behavior change:** `FlowSetBody::Template` and `Templates` can now contain a
+  record with `field_count == 0` and no fields. Anything reading a template out
+  of a parsed body must check `field_count` before treating it as usable; the
+  `TemplateEvent::Learned` hook and `learned_template_ids` already do, so a
+  withdrawal is not reported as a template being learned.
+
+  Set padding is explicitly *not* treated as a withdrawal. RFC 7011 section
+  3.3.1 requires padding octets to be zero, so padding decodes to the same shape
+  as a withdrawal — Template ID 0, Field Count 0 — and the two are distinguished
+  by the Template ID, since 0-255 are reserved. A Field Count of 0 is a
+  withdrawal only for an ID of 256 or above, or for the withdraw-all sentinels 2
+  and 3.
+
 * **Accept a zero-length variable-length Information Element.** A variable-length
   IE encoding a length of 0 was rejected on parse and refused by the serializer,
   on the stated grounds that
