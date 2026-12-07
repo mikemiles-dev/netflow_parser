@@ -2,6 +2,43 @@
 
 ## Fixes
 
+* **Conformance fixes consolidated from Costa Tsaousis's audit** (#312, #314-#319,
+  #321-#324). Reported and authored by Costa; see the individual PRs for his
+  original write-ups.
+
+  * Reduced-size encoding per [RFC 7011 section 6.2](https://www.rfc-editor.org/rfc/rfc7011.html#section-6.2):
+    unsigned Information Elements sent in 5-7 octets, and a float64 sent as a
+    4-octet float32, now decode — and re-serialize at the width the template
+    declared, so a reduced value round-trips instead of widening.
+  * `forwardingStatus` (IE 89) emitted in 2-4 octets decodes as an unsigned
+    value rather than falling through to the catch-all.
+  * `opaqueOctets` (IE 266) and its reverse counterpart are typed as octets
+    rather than text.
+  * An Options Template whose fields are *all* scope fields is accepted, per
+    RFC 7011 section 3.4.2.2. Previously at least one non-scope field was
+    required.
+  * Templates declaring a reserved Template ID (0-255) are rejected, for both
+    NetFlow v9 and IPFIX.
+  * Data Sets and v9 data FlowSets that declare records but carry no body are
+    rejected on parse, and refused by the serializer so a round trip cannot
+    emit one.
+  * v9 data FlowSet padding is captured in `Data::padding` instead of being
+    left unconsumed and dropped on re-export.
+  * `Data::new()` no longer asserts against a large fixed-length opaque value.
+    The assertion could not distinguish that legitimate case from the
+    variable-length footgun it was guarding, and panicked debug builds on
+    correct input.
+
+  **Behavior change:** messages carrying an empty Data Set, an empty v9 data
+  FlowSet, or a reserved Template ID now return an error where they previously
+  parsed as successful.
+
+  For IPFIX, per RFC 7011 section 9.1, only that message is discarded: the
+  Message Header carries its own length, so parsing resumes at the next message
+  in the datagram. NetFlow v9 has no message-length field and so cannot locate
+  a successor — a rejected v9 export ends parsing of the remaining buffer, as
+  every other v9 parse failure already does.
+
 * **Reject IPFIX Sets that declare an impossible length.** Set iteration
   stopped at the first Set it could not parse and then discarded the rest of
   the message without reporting anything, so a Set declaring a length below the
@@ -110,6 +147,17 @@
 * Bumped `etherparse` from 0.20 to 0.21 (dev-dependency, used by the pcap
   examples and tests).
 
+* Raised the `tokio` dev-dependency floor from 1.38 to 1.51.6, which is where
+  [RUSTSEC-2026-0386](https://rustsec.org/advisories/RUSTSEC-2026-0386)
+  (`AsyncFd::new` violates I/O safety) is fixed. `Cargo.lock` is not tracked,
+  so the floor — not a pinned lockfile — is what keeps a fresh resolve off an
+  affected version. Three further advisories in the dev-dependency graph (a
+  yanked `pin-project-lite`, an integer overflow in `BytesMut::reserve`, and an
+  invalid pointer dereference in `crossbeam-epoch`) needed no manifest change;
+  a fresh resolve already selects clean versions. No change to the published
+  library's dependencies, and the MSRV is unchanged — verified with
+  `cargo +1.88.0 check --all-features`.
+
 ## Continuous Integration
 
 * Bumped `actions-rust-lang/setup-rust-toolchain` from v1 to v2. v2 enforces
@@ -125,6 +173,15 @@
 * Dropped the explicit `package.readme` key, which cargo infers from
   `README.md` and newer cargo flags via `cargo::manual_readme`. The packaged
   manifest is unchanged.
+
+* Unpinned the `security` job's toolchain. It was pinned to 1.94.0 like the
+  build jobs, but cargo-deny 0.22.3 requires 1.95.0, so `cargo install`
+  failed and `cargo deny check` was *skipped* — the dependency audit had
+  silently stopped running while the job reported a failure, which is the
+  worse of the two failure modes. That job never compiles the crate, so it
+  has no reason to track the build toolchain; it now uses `stable` and
+  installs whatever rustc cargo-deny currently needs. The MSRV remains
+  enforced by the `msrv` job, still pinned to 1.88.0.
 
 # 1.0.6
 
