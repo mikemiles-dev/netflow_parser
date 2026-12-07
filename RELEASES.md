@@ -26,12 +26,29 @@ syntax. Several behaviours changed as well, listed below.
   record-free `Data`. It is excluded from pending-flow replay. The Sets beside it
   still decode.
 
-* **Template Withdrawals appear in the parsed body.**
-  `FlowSetBody::Template`/`Templates` can contain a record with
-  `field_count == 0` and no fields, so that a re-exporting collector can
-  propagate it. **Check `field_count` before treating a record from a parsed body
-  as a usable definition.** The `TemplateEvent::Learned` hook and
-  `learned_template_ids` already do.
+* **`ipfix::FlowSetBody` Template variants are restructured.**
+  `Template`, `Templates`, `OptionsTemplate` and `OptionsTemplates` are replaced
+  by two variants carrying definitions and withdrawals separately:
+
+  ```rust
+  FlowSetBody::TemplateSet { definitions: Vec<Template>, withdrawals: Vec<u16> }
+  FlowSetBody::OptionsTemplateSet { definitions: Vec<OptionsTemplate>, withdrawals: Vec<u16> }
+  ```
+
+  Template Withdrawals now appear in the parsed body so a re-exporting collector
+  can propagate them ([RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)),
+  and keeping them in a separate field means `definitions` can only ever hold
+  usable templates — a withdrawal cannot be read as a definition, and
+  `field_count == 0` no longer appears on the public surface at all.
+
+  Migration: match `TemplateSet { definitions, .. }` where you matched
+  `Template(t)` or `Templates(ts)`, and construct
+  `TemplateSet { definitions: vec![t], withdrawals: vec![] }` where you
+  constructed `Template(t)`.
+
+  The V9-style variants inside IPFIX — `V9Template`, `V9Templates`,
+  `V9OptionsTemplate`, `V9OptionsTemplates` — are unchanged. RFC 3954 has no
+  withdrawal mechanism, so they can never carry one.
 
 * **`ParseResult::error` is the first error, not the last**, and `iter_packets`
   continues past a recoverable error instead of ending the stream. A malformed

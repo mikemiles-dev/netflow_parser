@@ -14,103 +14,105 @@ expression: result
           header_id: 2
           length: 116
         body:
-          Template:
-            template_id: 264
-            field_count: 22
-            fields:
-              - field_type_number: 12236
-                field_length: 4
-                enterprise_number: 9
-                field_type:
-                  Cisco: CiscoClientIpv4Address
-              - field_type_number: 12237
-                field_length: 4
-                enterprise_number: 9
-                field_type:
-                  Cisco: CiscoServerIpv4Address
-              - field_type_number: 4
-                field_length: 1
-                field_type:
-                  IANA: ProtocolIdentifier
-              - field_type_number: 195
-                field_length: 1
-                field_type:
-                  IANA: IpDiffServCodePoint
-              - field_type_number: 192
-                field_length: 1
-                field_type:
-                  IANA: IpTtl
-              - field_type_number: 12241
-                field_length: 2
-                enterprise_number: 9
-                field_type:
-                  Cisco: CiscoServerL4Port
-              - field_type_number: 234
-                field_length: 4
-                field_type:
-                  IANA: IngressVrfid
-              - field_type_number: 95
-                field_length: 4
-                field_type:
-                  IANA: ApplicationId
-              - field_type_number: 58
-                field_length: 2
-                field_type:
-                  IANA: VlanId
-              - field_type_number: 10
-                field_length: 4
-                field_type:
-                  IANA: IngressInterface
-              - field_type_number: 239
-                field_length: 1
-                field_type:
-                  IANA: BiflowDirection
-              - field_type_number: 9252
-                field_length: 1
-                enterprise_number: 9
-                field_type:
-                  Cisco: CiscoServicesWaasSegment
-              - field_type_number: 14
-                field_length: 4
-                field_type:
-                  IANA: EgressInterface
-              - field_type_number: 9253
-                field_length: 1
-                enterprise_number: 9
-                field_type:
-                  Cisco: CiscoServicesWaasPassthroughReason
-              - field_type_number: 22
-                field_length: 4
-                field_type:
-                  IANA: FlowStartSysUpTime
-              - field_type_number: 21
-                field_length: 4
-                field_type:
-                  IANA: FlowEndSysUpTime
-              - field_type_number: 278
-                field_length: 4
-                field_type:
-                  IANA: NewConnectionDeltaCount
-              - field_type_number: 279
-                field_length: 8
-                field_type:
-                  IANA: ConnectionSumDurationSeconds
-              - field_type_number: 232
-                field_length: 8
-                field_type:
-                  IANA: ResponderOctets
-              - field_type_number: 299
-                field_length: 8
-                field_type:
-                  IANA: ResponderPackets
-              - field_type_number: 231
-                field_length: 8
-                field_type:
-                  IANA: InitiatorOctets
-              - field_type_number: 298
-                field_length: 8
-                field_type:
-                  IANA: InitiatorPackets
+          TemplateSet:
+            definitions:
+              - template_id: 264
+                field_count: 22
+                fields:
+                  - field_type_number: 12236
+                    field_length: 4
+                    enterprise_number: 9
+                    field_type:
+                      Cisco: CiscoClientIpv4Address
+                  - field_type_number: 12237
+                    field_length: 4
+                    enterprise_number: 9
+                    field_type:
+                      Cisco: CiscoServerIpv4Address
+                  - field_type_number: 4
+                    field_length: 1
+                    field_type:
+                      IANA: ProtocolIdentifier
+                  - field_type_number: 195
+                    field_length: 1
+                    field_type:
+                      IANA: IpDiffServCodePoint
+                  - field_type_number: 192
+                    field_length: 1
+                    field_type:
+                      IANA: IpTtl
+                  - field_type_number: 12241
+                    field_length: 2
+                    enterprise_number: 9
+                    field_type:
+                      Cisco: CiscoServerL4Port
+                  - field_type_number: 234
+                    field_length: 4
+                    field_type:
+                      IANA: IngressVrfid
+                  - field_type_number: 95
+                    field_length: 4
+                    field_type:
+                      IANA: ApplicationId
+                  - field_type_number: 58
+                    field_length: 2
+                    field_type:
+                      IANA: VlanId
+                  - field_type_number: 10
+                    field_length: 4
+                    field_type:
+                      IANA: IngressInterface
+                  - field_type_number: 239
+                    field_length: 1
+                    field_type:
+                      IANA: BiflowDirection
+                  - field_type_number: 9252
+                    field_length: 1
+                    enterprise_number: 9
+                    field_type:
+                      Cisco: CiscoServicesWaasSegment
+                  - field_type_number: 14
+                    field_length: 4
+                    field_type:
+                      IANA: EgressInterface
+                  - field_type_number: 9253
+                    field_length: 1
+                    enterprise_number: 9
+                    field_type:
+                      Cisco: CiscoServicesWaasPassthroughReason
+                  - field_type_number: 22
+                    field_length: 4
+                    field_type:
+                      IANA: FlowStartSysUpTime
+                  - field_type_number: 21
+                    field_length: 4
+                    field_type:
+                      IANA: FlowEndSysUpTime
+                  - field_type_number: 278
+                    field_length: 4
+                    field_type:
+                      IANA: NewConnectionDeltaCount
+                  - field_type_number: 279
+                    field_length: 8
+                    field_type:
+                      IANA: ConnectionSumDurationSeconds
+                  - field_type_number: 232
+                    field_length: 8
+                    field_type:
+                      IANA: ResponderOctets
+                  - field_type_number: 299
+                    field_length: 8
+                    field_type:
+                      IANA: ResponderPackets
+                  - field_type_number: 231
+                    field_length: 8
+                    field_type:
+                      IANA: InitiatorOctets
+                  - field_type_number: 298
+                    field_length: 8
+                    field_type:
+                      IANA: InitiatorPackets
+            withdrawals: []
 - IPFix:
     header:
       version: 10

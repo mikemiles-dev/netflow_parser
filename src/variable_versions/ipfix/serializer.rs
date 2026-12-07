@@ -100,24 +100,23 @@ impl IPFix {
         body: &FlowSetBody,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         match body {
-            FlowSetBody::Template(template) => {
+            FlowSetBody::TemplateSet {
+                definitions,
+                withdrawals,
+            } => {
                 let mut result = Vec::new();
-                result.extend_from_slice(&template.template_id.to_be_bytes());
-                result.extend_from_slice(&template.field_count.to_be_bytes());
-                for field in template.fields.iter() {
-                    Self::write_ipfix_template_field(&mut result, field);
-                }
-                result.extend_from_slice(calculate_padding(result.len()));
-                Ok(result)
-            }
-            FlowSetBody::Templates(templates) => {
-                let mut result = Vec::new();
-                for template in templates.iter() {
+                for template in definitions.iter() {
                     result.extend_from_slice(&template.template_id.to_be_bytes());
                     result.extend_from_slice(&template.field_count.to_be_bytes());
                     for field in template.fields.iter() {
                         Self::write_ipfix_template_field(&mut result, field);
                     }
+                }
+                // A withdrawal is a Template Record with a Field Count of 0 and
+                // no fields (RFC 7011 Section 8.1).
+                for template_id in withdrawals.iter() {
+                    result.extend_from_slice(&template_id.to_be_bytes());
+                    result.extend_from_slice(&0u16.to_be_bytes());
                 }
                 result.extend_from_slice(calculate_padding(result.len()));
                 Ok(result)
@@ -129,17 +128,6 @@ impl IPFix {
                 for field in template.fields.iter() {
                     result.extend_from_slice(&field.field_type_number.to_be_bytes());
                     result.extend_from_slice(&field.field_length.to_be_bytes());
-                }
-                result.extend_from_slice(calculate_padding(result.len()));
-                Ok(result)
-            }
-            FlowSetBody::OptionsTemplate(options_template) => {
-                let mut result = Vec::new();
-                result.extend_from_slice(&options_template.template_id.to_be_bytes());
-                result.extend_from_slice(&options_template.field_count.to_be_bytes());
-                result.extend_from_slice(&options_template.scope_field_count.to_be_bytes());
-                for field in options_template.fields.iter() {
-                    Self::write_ipfix_template_field(&mut result, field);
                 }
                 result.extend_from_slice(calculate_padding(result.len()));
                 Ok(result)
@@ -173,15 +161,22 @@ impl IPFix {
                 result.extend_from_slice(calculate_padding(result.len()));
                 Ok(result)
             }
-            FlowSetBody::OptionsTemplates(templates) => {
+            FlowSetBody::OptionsTemplateSet {
+                definitions,
+                withdrawals,
+            } => {
                 let mut result = Vec::new();
-                for template in templates.iter() {
+                for template in definitions.iter() {
                     result.extend_from_slice(&template.template_id.to_be_bytes());
                     result.extend_from_slice(&template.field_count.to_be_bytes());
                     result.extend_from_slice(&template.scope_field_count.to_be_bytes());
                     for field in template.fields.iter() {
                         Self::write_ipfix_template_field(&mut result, field);
                     }
+                }
+                for template_id in withdrawals.iter() {
+                    result.extend_from_slice(&template_id.to_be_bytes());
+                    result.extend_from_slice(&0u16.to_be_bytes());
                 }
                 result.extend_from_slice(calculate_padding(result.len()));
                 Ok(result)

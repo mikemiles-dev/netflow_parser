@@ -542,12 +542,10 @@ fn collect_ipfix_flowsets(value: &IPFix) -> Vec<NetflowCommonFlowSet> {
                     );
                 }
             }
-            IPFixFlowSetBody::Template(_)
-            | IPFixFlowSetBody::Templates(_)
+            IPFixFlowSetBody::TemplateSet { .. }
+            | IPFixFlowSetBody::OptionsTemplateSet { .. }
             | IPFixFlowSetBody::V9Template(_)
             | IPFixFlowSetBody::V9Templates(_)
-            | IPFixFlowSetBody::OptionsTemplate(_)
-            | IPFixFlowSetBody::OptionsTemplates(_)
             | IPFixFlowSetBody::V9OptionsTemplate(_)
             | IPFixFlowSetBody::V9OptionsTemplates(_)
             | IPFixFlowSetBody::NoTemplate(_)
@@ -595,12 +593,10 @@ fn collect_ipfix_flowsets_with_config(
                     );
                 }
             }
-            IPFixFlowSetBody::Template(_)
-            | IPFixFlowSetBody::Templates(_)
+            IPFixFlowSetBody::TemplateSet { .. }
+            | IPFixFlowSetBody::OptionsTemplateSet { .. }
             | IPFixFlowSetBody::V9Template(_)
             | IPFixFlowSetBody::V9Templates(_)
-            | IPFixFlowSetBody::OptionsTemplate(_)
-            | IPFixFlowSetBody::OptionsTemplates(_)
             | IPFixFlowSetBody::V9OptionsTemplate(_)
             | IPFixFlowSetBody::V9OptionsTemplates(_)
             | IPFixFlowSetBody::NoTemplate(_)

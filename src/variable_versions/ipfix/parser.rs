@@ -681,15 +681,10 @@ impl IPFixParser {
                         remove_mask[i] = true;
                     }
                 }
-                // A withdrawal now appears in the body for re-export; it is
-                // not a learned template.
-                FlowSetBody::Template(t) => {
-                    if t.field_count > 0 {
-                        learned_template_ids.push(t.template_id);
-                    }
-                }
-                FlowSetBody::Templates(ts) => {
-                    for t in ts.iter().filter(|t| t.field_count > 0) {
+                // `definitions` holds only definitions, so no field_count
+                // check is needed here -- withdrawals live in their own field.
+                FlowSetBody::TemplateSet { definitions, .. } => {
+                    for t in definitions.iter() {
                         learned_template_ids.push(t.template_id);
                     }
                 }
@@ -701,11 +696,8 @@ impl IPFixParser {
                         learned_template_ids.push(t.template_id);
                     }
                 }
-                FlowSetBody::OptionsTemplate(t) => {
-                    learned_template_ids.push(t.template_id);
-                }
-                FlowSetBody::OptionsTemplates(ts) => {
-                    for t in ts.iter() {
+                FlowSetBody::OptionsTemplateSet { definitions, .. } => {
+                    for t in definitions.iter() {
                         learned_template_ids.push(t.template_id);
                     }
                 }
@@ -1467,35 +1459,45 @@ impl FlowSetBody {
             || template_id == OPTIONS_TEMPLATE_IPFIX_ID
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Parses a Template Set into its definitions and its withdrawals.
+    ///
+    /// The two are returned separately so a caller cannot read one as the
+    /// other. A withdrawal is a Template Record with a Field Count of 0
+    /// (RFC 7011 Section 8.1): it carries no fields and defines nothing, so it
+    /// is never installed into the cache — but it is returned, because a
+    /// re-exporting collector has to reproduce the Set it received.
+    ///
+    /// `withdraw_template` is `None` for a protocol with no withdrawal
+    /// mechanism (NetFlow v9, RFC 3954). There a Field Count of 0 is simply
+    /// invalid and the record is dropped.
     fn parse_templates<'a, T, F>(
         i: &'a [u8],
         parser: &mut IPFixParser,
         parse_fn: F,
-        single_variant: fn(T) -> FlowSetBody,
-        multi_variant: fn(Vec<T>) -> FlowSetBody,
         validate: fn(&T, &IPFixParser) -> bool,
         add_templates: fn(&mut IPFixParser, &[T]),
         withdraw_template: Option<fn(&mut IPFixParser, u16)>,
-    ) -> IResult<&'a [u8], FlowSetBody>
+    ) -> IResult<&'a [u8], (Vec<T>, Vec<u16>)>
     where
         T: Clone + HasTemplateId,
         F: Fn(&'a [u8]) -> IResult<&'a [u8], T>,
     {
         let (i, templates) = many0(complete(parse_fn))(i)?;
 
-        // Handle template withdrawals (RFC 7011 Section 8.1):
-        // Templates with field_count=0 signal withdrawal from the cache.
-        // Skip withdrawal for IDs that also have a new definition in the
-        // same flowset — the new definition will simply replace the old one
-        // without needlessly draining pending flows.
-        let mut had_withdrawals = false;
+        let mut withdrawals: Vec<u16> = Vec::new();
         if let Some(withdraw_fn) = withdraw_template {
             for t in &templates {
+                // Set padding is zero octets (RFC 7011 Section 3.3.1), so it
+                // decodes to the same shape as a withdrawal; `is_withdrawal_id`
+                // is what tells them apart.
                 if t.field_count() == 0 && Self::is_withdrawal_id(t.template_id()) {
                     let id = t.template_id();
-                    // "Withdraw all" IDs (2 for data, 3 for options) always
-                    // take effect regardless of other templates in the batch.
+                    // A withdrawal the same Set immediately redefines is not
+                    // acted on: the new definition replaces the old one anyway,
+                    // and draining the pending flows would lose records that
+                    // are replayable against it. The withdraw-all sentinels
+                    // always take effect. It is still reported, because the
+                    // wire said so and re-export must say so too.
                     let has_redefinition = id != DATA_TEMPLATE_IPFIX_ID
                         && id != OPTIONS_TEMPLATE_IPFIX_ID
                         && templates
@@ -1504,43 +1506,17 @@ impl FlowSetBody {
                     if !has_redefinition {
                         withdraw_fn(parser, id);
                     }
-                    had_withdrawals = true;
+                    withdrawals.push(id);
                 }
             }
         }
 
-        // Keep withdrawals in the parsed body, in wire order, alongside the
-        // valid definitions. They were previously dropped, so a Template Set
-        // that carried only withdrawals decoded to `Empty` and a re-exporting
-        // collector silently failed to propagate them downstream.
-        //
-        // Only definitions reach the cache. A withdrawal has no fields, so
-        // anything reading a template out of a body must check `field_count`
-        // before treating it as usable -- see the `Learned` hook and
-        // `learned_template_ids` call sites.
-        let mut definitions: Vec<T> = Vec::new();
-        let body_templates: Vec<T> = templates
+        let definitions: Vec<T> = templates
             .into_iter()
-            .filter(|t| {
-                if t.field_count() == 0 {
-                    // A field_count of 0 is a withdrawal only for a real
-                    // Template ID, or for the withdraw-all sentinels 2 and 3.
-                    // Set padding MUST be zero octets (RFC 7011 Section 3.3.1),
-                    // so it decodes as a record with Template ID 0 and field
-                    // count 0 -- indistinguishable from a withdrawal by shape
-                    // alone. Treating padding as a withdrawal would put bogus
-                    // records into the body and re-export them.
-                    Self::is_withdrawal_id(t.template_id())
-                } else if validate(t, parser) {
-                    definitions.push(t.clone());
-                    true
-                } else {
-                    false
-                }
-            })
+            .filter(|t| t.field_count() > 0 && validate(t, parser))
             .collect();
 
-        if body_templates.is_empty() {
+        if definitions.is_empty() && withdrawals.is_empty() {
             return Err(nom::Err::Error(nom::error::Error::new(
                 i,
                 nom::error::ErrorKind::Verify,
@@ -1549,20 +1525,7 @@ impl FlowSetBody {
         if !definitions.is_empty() {
             add_templates(parser, &definitions);
         }
-        let _ = had_withdrawals;
-        match body_templates.len() {
-            1 => {
-                if let Some(template) = body_templates.into_iter().next() {
-                    Ok((i, single_variant(template)))
-                } else {
-                    Err(nom::Err::Error(nom::error::Error::new(
-                        i,
-                        nom::error::ErrorKind::Verify,
-                    )))
-                }
-            }
-            _ => Ok((i, multi_variant(body_templates))),
-        }
+        Ok((i, (definitions, withdrawals)))
     }
 
     pub(super) fn parse<'a>(
@@ -1571,80 +1534,122 @@ impl FlowSetBody {
         id: u16,
     ) -> IResult<&'a [u8], FlowSetBody> {
         match id {
-            DATA_TEMPLATE_IPFIX_ID => Self::parse_templates(
-                i,
-                parser,
-                Template::parse,
-                FlowSetBody::Template,
-                FlowSetBody::Templates,
-                |t: &Template, p: &IPFixParser| t.is_valid(p),
-                |parser, templates| parser.add_ipfix_templates(templates),
-                Some(|parser: &mut IPFixParser, id| parser.withdraw_ipfix_template(id)),
-            ),
-            DATA_TEMPLATE_V9_ID => Self::parse_templates(
-                i,
-                parser,
-                V9Template::parse,
-                FlowSetBody::V9Template,
-                FlowSetBody::V9Templates,
-                |t: &V9Template, p: &IPFixParser| {
-                    // Validate V9 templates using IPFIX parser limits.
-                    // V9 does not support variable-length fields. Individual
-                    // zero-length fields are safe when the complete record has
-                    // a nonzero size.
-                    //
-                    // The reserved-ID gate must match `is_valid_with_limits`,
-                    // which the secondary store's read-through uses. Accepting
-                    // an ID the restore path rejects would persist a template
-                    // that can never be restored.
-                    t.template_id >= 256
-                        && usize::from(t.field_count) <= p.max_field_count
-                        && !t.fields.is_empty()
-                        && t.fields.iter().all(|f| f.field_length != 65535)
-                        && t.get_total_size() > 0
-                        && usize::from(t.get_total_size()) <= p.max_template_total_size
-                },
-                |parser, templates| parser.add_v9_templates(templates),
-                None, // V9 doesn't support template withdrawal
-            ),
-            OPTIONS_TEMPLATE_V9_ID => Self::parse_templates(
-                i,
-                parser,
-                V9OptionsTemplate::parse,
-                FlowSetBody::V9OptionsTemplate,
-                FlowSetBody::V9OptionsTemplates,
-                |t: &V9OptionsTemplate, p: &IPFixParser| {
-                    let scope_count = usize::from(t.options_scope_length / 4);
-                    let option_count = usize::from(t.options_length / 4);
-                    // Reserved-ID gate kept in step with `is_valid_with_limits`,
-                    // which the store read-through uses; see the data-template
-                    // validator above.
-                    t.template_id >= 256
-                        && t.options_scope_length.is_multiple_of(4)
-                        && t.options_length.is_multiple_of(4)
-                        && scope_count > 0
-                        && scope_count <= p.max_field_count
-                        && option_count <= p.max_field_count
-                        && scope_count.saturating_add(option_count) <= p.max_field_count
-                        && t.get_total_size() > 0
-                        && usize::from(t.get_total_size()) <= p.max_template_total_size
-                        // V9 does not support the IPFIX variable-length sentinel.
-                        && t.scope_fields.iter().all(|f| f.field_length != 65535)
-                        && t.option_fields.iter().all(|f| f.field_length != 65535)
-                },
-                |parser, templates| parser.add_v9_options_templates(templates),
-                None, // V9 doesn't support template withdrawal
-            ),
-            OPTIONS_TEMPLATE_IPFIX_ID => Self::parse_templates(
-                i,
-                parser,
-                OptionsTemplate::parse,
-                FlowSetBody::OptionsTemplate,
-                FlowSetBody::OptionsTemplates,
-                |t: &OptionsTemplate, p: &IPFixParser| t.is_valid(p),
-                |parser, templates| parser.add_ipfix_options_templates(templates),
-                Some(|parser: &mut IPFixParser, id| parser.withdraw_ipfix_options_template(id)),
-            ),
+            DATA_TEMPLATE_IPFIX_ID => {
+                let (i, (definitions, withdrawals)) = Self::parse_templates(
+                    i,
+                    parser,
+                    Template::parse,
+                    |t: &Template, p: &IPFixParser| t.is_valid(p),
+                    |parser, templates| parser.add_ipfix_templates(templates),
+                    Some(|parser: &mut IPFixParser, id| parser.withdraw_ipfix_template(id)),
+                )?;
+                Ok((
+                    i,
+                    FlowSetBody::TemplateSet {
+                        definitions,
+                        withdrawals,
+                    },
+                ))
+            }
+            DATA_TEMPLATE_V9_ID => {
+                let (i, (definitions, _)) = Self::parse_templates(
+                    i,
+                    parser,
+                    V9Template::parse,
+                    |t: &V9Template, p: &IPFixParser| {
+                        // Validate V9 templates using IPFIX parser limits.
+                        // V9 does not support variable-length fields. Individual
+                        // zero-length fields are safe when the complete record has
+                        // a nonzero size.
+                        //
+                        // The reserved-ID gate must match `is_valid_with_limits`,
+                        // which the secondary store's read-through uses. Accepting
+                        // an ID the restore path rejects would persist a template
+                        // that can never be restored.
+                        t.template_id >= 256
+                            && usize::from(t.field_count) <= p.max_field_count
+                            && !t.fields.is_empty()
+                            && t.fields.iter().all(|f| f.field_length != 65535)
+                            && t.get_total_size() > 0
+                            && usize::from(t.get_total_size()) <= p.max_template_total_size
+                    },
+                    |parser, templates| parser.add_v9_templates(templates),
+                    None, // V9 doesn't support template withdrawal
+                )?;
+                // RFC 3954 has no withdrawal mechanism, so a V9-style
+                // Template Set cannot carry one.
+                Ok((
+                    i,
+                    match definitions.len() {
+                        1 => definitions
+                            .into_iter()
+                            .next()
+                            .map(FlowSetBody::V9Template)
+                            .unwrap_or(FlowSetBody::Empty),
+                        _ => FlowSetBody::V9Templates(definitions),
+                    },
+                ))
+            }
+            OPTIONS_TEMPLATE_V9_ID => {
+                let (i, (definitions, _)) = Self::parse_templates(
+                    i,
+                    parser,
+                    V9OptionsTemplate::parse,
+                    |t: &V9OptionsTemplate, p: &IPFixParser| {
+                        let scope_count = usize::from(t.options_scope_length / 4);
+                        let option_count = usize::from(t.options_length / 4);
+                        // Reserved-ID gate kept in step with `is_valid_with_limits`,
+                        // which the store read-through uses; see the data-template
+                        // validator above.
+                        t.template_id >= 256
+                            && t.options_scope_length.is_multiple_of(4)
+                            && t.options_length.is_multiple_of(4)
+                            && scope_count > 0
+                            && scope_count <= p.max_field_count
+                            && option_count <= p.max_field_count
+                            && scope_count.saturating_add(option_count) <= p.max_field_count
+                            && t.get_total_size() > 0
+                            && usize::from(t.get_total_size()) <= p.max_template_total_size
+                            // V9 does not support the IPFIX variable-length sentinel.
+                            && t.scope_fields.iter().all(|f| f.field_length != 65535)
+                            && t.option_fields.iter().all(|f| f.field_length != 65535)
+                    },
+                    |parser, templates| parser.add_v9_options_templates(templates),
+                    None, // V9 doesn't support template withdrawal
+                )?;
+                // RFC 3954 has no withdrawal mechanism, so a V9-style
+                // Template Set cannot carry one.
+                Ok((
+                    i,
+                    match definitions.len() {
+                        1 => definitions
+                            .into_iter()
+                            .next()
+                            .map(FlowSetBody::V9OptionsTemplate)
+                            .unwrap_or(FlowSetBody::Empty),
+                        _ => FlowSetBody::V9OptionsTemplates(definitions),
+                    },
+                ))
+            }
+            OPTIONS_TEMPLATE_IPFIX_ID => {
+                let (i, (definitions, withdrawals)) = Self::parse_templates(
+                    i,
+                    parser,
+                    OptionsTemplate::parse,
+                    |t: &OptionsTemplate, p: &IPFixParser| t.is_valid(p),
+                    |parser, templates| parser.add_ipfix_options_templates(templates),
+                    Some(|parser: &mut IPFixParser, id| {
+                        parser.withdraw_ipfix_options_template(id)
+                    }),
+                )?;
+                Ok((
+                    i,
+                    FlowSetBody::OptionsTemplateSet {
+                        definitions,
+                        withdrawals,
+                    },
+                ))
+            }
             // Parse Data
             _ => {
                 // An empty body carries no records whatever template it

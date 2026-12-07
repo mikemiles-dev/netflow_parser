@@ -282,12 +282,25 @@ pub use crate::variable_versions::NoTemplateInfo;
 /// V9-style templates/data, or a placeholder when the required template is missing.
 #[derive(Debug, PartialEq, Clone, Serialize)]
 pub enum FlowSetBody {
-    Template(Template),
-    Templates(Vec<Template>),
+    /// An IPFIX Template Set: definitions and withdrawals, kept apart.
+    ///
+    /// A withdrawal is a Template Record with a Field Count of 0
+    /// ([RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)),
+    /// which carries no fields and defines nothing. Separating the two means a
+    /// consumer cannot read one as the other, and `definitions` always holds
+    /// usable templates. Both are kept so a re-exporting collector reproduces
+    /// the Set it received.
+    TemplateSet {
+        definitions: Vec<Template>,
+        withdrawals: Vec<u16>,
+    },
+    /// An IPFIX Options Template Set. See [`FlowSetBody::TemplateSet`].
+    OptionsTemplateSet {
+        definitions: Vec<OptionsTemplate>,
+        withdrawals: Vec<u16>,
+    },
     V9Template(V9Template),
     V9Templates(Vec<V9Template>),
-    OptionsTemplate(OptionsTemplate),
-    OptionsTemplates(Vec<OptionsTemplate>),
     V9OptionsTemplate(V9OptionsTemplate),
     V9OptionsTemplates(Vec<V9OptionsTemplate>),
     Data(Data),
