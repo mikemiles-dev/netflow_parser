@@ -1,9 +1,14 @@
-//! RFC 7011 Section 8.1 record ordering *within a single Template Set*.
+//! Record ordering *within a single Template Set*: the cache must not
+//! contradict the parsed body.
 //!
-//! Section 8.1: "the Templates and Template Withdrawals shall be interpreted as
-//! taking effect in the order in which they appear." `ipfix_withdrawal_reexport`
-//! covers the order surviving into the re-exported bytes; these cover it taking
-//! effect on the template cache, which is what a decoding collector sees.
+//! A Set that both defines and withdraws one Template ID is pathological input,
+//! not an RFC case. RFC 7011 Section 8.1 states its ordering rule of
+//! withdrawals interleaved with *Sets* -- "taking effect in the order in which
+//! they appear in the IPFIX Message" -- which this parser already honoured, and
+//! Section 3.4.1 sanctions reuse only by defining an ID *after* withdrawing it.
+//! What these tests pin down is self-consistency: `ipfix_withdrawal_reexport`
+//! covers a withdrawal reaching the re-exported bytes, so the cache has to agree
+//! with those bytes rather than keeping a template the body reports withdrawn.
 
 use netflow_parser::variable_versions::ipfix::{FlowSetBody, TemplateRecord};
 use netflow_parser::{NetflowPacket, NetflowParser, PendingFlowsConfig};
@@ -160,6 +165,48 @@ fn an_options_withdrawal_after_its_definition_takes_effect() {
         parser.ipfix_template_ids().is_empty(),
         "the options template was withdrawn after being defined: {:?}",
         parser.ipfix_template_ids()
+    );
+}
+
+/// The case Section 8.1 actually describes: withdrawals interleaved with Sets
+/// in one Message. This already held before the within-Set ordering fix; the
+/// test guards it rather than reporting it.
+#[test]
+fn withdrawals_interleaved_with_sets_take_effect_in_order() {
+    /// One IPFIX message carrying several Sets back to back.
+    fn message_of(sets: &[(u16, Vec<u8>)]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (set_id, set_body) in sets {
+            body.extend_from_slice(&set_id.to_be_bytes());
+            body.extend_from_slice(&u16::try_from(set_body.len() + 4).unwrap().to_be_bytes());
+            body.extend_from_slice(set_body);
+        }
+        let mut m = Vec::new();
+        m.extend_from_slice(&10u16.to_be_bytes());
+        m.extend_from_slice(&u16::try_from(16 + body.len()).unwrap().to_be_bytes());
+        m.extend_from_slice(&1u32.to_be_bytes());
+        m.extend_from_slice(&2u32.to_be_bytes());
+        m.extend_from_slice(&1u32.to_be_bytes());
+        m.extend_from_slice(&body);
+        m
+    }
+
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&message_of(&[(2, definition(256)), (2, withdrawal(256))]));
+    assert!(result.error.is_none(), "{:#?}", result.error);
+    assert!(
+        parser.ipfix_template_ids().is_empty(),
+        "the withdrawing Set follows the defining Set: {:?}",
+        parser.ipfix_template_ids()
+    );
+
+    let mut parser = NetflowParser::default();
+    let result = parser.parse_bytes(&message_of(&[(2, withdrawal(256)), (2, definition(256))]));
+    assert!(result.error.is_none(), "{:#?}", result.error);
+    assert_eq!(
+        parser.ipfix_template_ids(),
+        vec![256],
+        "the defining Set comes last, so 256 is cached"
     );
 }
 

@@ -118,18 +118,33 @@ syntax. Several behaviours changed as well, listed below.
   withdrawal only for an ID of 256 or above, or for the withdraw-all sentinels 2
   and 3.
 
-* **A Template Withdrawal that follows its own definition now takes effect.**
+* **A Template Set no longer contradicts itself when it both defines and
+  withdraws the same Template ID.** Given a Set of
+  `[define 256, withdraw 256]`, the parsed body carried
+  `TemplateRecord::Withdrawal(256)` and `to_be_bytes()` re-exported that
+  withdrawal, while the template cache kept 256 live — so a re-exporting
+  collector propagated "256 is withdrawn" downstream while continuing to decode
+  256 itself. The cache now follows the record order, leaving 256 withdrawn.
+  `[define 256, define 257, withdraw-all]` likewise left both cached and now
+  clears them.
+
+  Two paths caused it: the guard that suppresses a withdrawal the same Set
+  redefines scanned every record rather than only those after it, so a definition
+  *preceding* a withdrawal cancelled it; and definitions were installed in one
+  batch once the Set had been walked, so any definition outlived a withdraw-all
+  later in that Set.
+
+  Scope, stated plainly: this is pathological input rather than an RFC
+  conformance gap.
   [RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)
-  makes record order normative — "the Templates and Template Withdrawals shall be
-  interpreted as taking effect in the order in which they appear" — and that now
-  governs the template cache as well as the parsed body. Two paths had ignored
-  it. The guard that suppresses a withdrawal the same Set redefines scanned
-  every record rather than only those after it, so a definition *preceding* a
-  withdrawal cancelled it. And definitions were installed in one batch once the
-  Set had been walked, so any definition outlived a withdraw-all later in that
-  Set. A Set of `[define 256, withdraw 256]` left 256 cached, and
-  `[define 256, define 257, withdraw-all]` left both — a collector kept decoding
-  records against a template its exporter had retired.
+  requires that "the Templates and Template Withdrawals shall be interpreted as
+  taking effect in the order in which they appear in the IPFIX Message", but says
+  so of withdrawals *interleaved with Sets* — and that case was already handled
+  correctly. Ordering *within* one Template Set is not something the RFC
+  addresses, and since section 3.4.1 sanctions reuse only by "sending a new
+  Template Record … after withdrawing the Template", no conforming Exporting
+  Process defines and then withdraws one ID in a single Set. The fix is for
+  self-consistency between the body, the re-exported bytes and the cache.
 
   The guard itself remains, narrowed to what it was for: a withdrawal that a
   *later* record in the same Set redefines still does not drain the pending

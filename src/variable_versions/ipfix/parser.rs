@@ -1470,9 +1470,9 @@ impl FlowSetBody {
     /// A withdrawal is a Template Record with a Field Count of 0 (RFC 7011
     /// Section 8.1): it carries no fields and defines nothing, so it is never
     /// installed into the cache — but it is returned, because a re-exporting
-    /// collector has to reproduce the Set it received. Section 8.1 also makes
-    /// the order of the records normative, so definitions and withdrawals take
-    /// effect on the cache as they are encountered rather than in two passes.
+    /// collector has to reproduce the Set it received. Definitions and
+    /// withdrawals take effect on the cache as they are encountered rather than
+    /// in two passes, so that the cache agrees with the records returned.
     ///
     /// `withdraw_template` is `None` for a protocol with no withdrawal
     /// mechanism (NetFlow v9, RFC 3954). There a Field Count of 0 is simply
@@ -1491,12 +1491,16 @@ impl FlowSetBody {
     {
         let (i, templates) = many0(complete(parse_fn))(i)?;
 
-        // One pass, in wire order. RFC 7011 Section 8.1: "the Templates and
-        // Template Withdrawals shall be interpreted as taking effect in the
-        // order in which they appear". That governs the template cache as much
-        // as the parsed representation: grouping records by kind, or installing
-        // every definition after the loop, lets a definition outlive a
-        // withdrawal that followed it on the wire.
+        // One pass, in wire order, applying each record to the cache as it is
+        // reached. RFC 7011 Section 8.1 states the ordering rule for
+        // withdrawals interleaved with *Sets* ("taking effect in the order in
+        // which they appear in the IPFIX Message"); it says nothing about
+        // records within one Set, and no conforming Exporting Process defines
+        // and withdraws one ID in a single Set. The order is followed here so
+        // that the cache cannot contradict the body: grouping records by kind,
+        // or installing every definition after the loop, leaves a template live
+        // in the cache while the parsed body -- and `to_be_bytes()` -- report it
+        // withdrawn.
         let mut records: Vec<ParsedTemplateRecord<T>> = Vec::with_capacity(templates.len());
         // Definitions seen since the last withdrawal that took effect. Batched
         // rather than installed one at a time, then flushed ahead of any
@@ -1519,9 +1523,9 @@ impl FlowSetBody {
                     // is not acted on: the definition replaces the old one
                     // anyway, and draining the pending flows would lose records
                     // replayable against it. A definition *earlier* in the Set
-                    // earns no such reprieve -- per Section 8.1 the withdrawal
-                    // takes effect after it. The withdraw-all sentinels always
-                    // apply.
+                    // earns no such reprieve -- it precedes the withdrawal, so
+                    // the withdrawal is what the Set ends on. The withdraw-all
+                    // sentinels always apply.
                     let redefined_later = id != DATA_TEMPLATE_IPFIX_ID
                         && id != OPTIONS_TEMPLATE_IPFIX_ID
                         && templates[idx + 1..]
