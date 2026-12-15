@@ -104,7 +104,8 @@ syntax. Several behaviours changed as well, listed below.
   failed to propagate it downstream. Withdrawals now appear in the parsed body
   in wire order alongside any definitions, and re-export reproduces them
   byte-for-byte. They are still never cached as templates, and still take
-  effect on the cache as before. Reported by Costa Tsaousis (#320).
+  effect on the cache — in the order they appear, per the next entry. Reported
+  by Costa Tsaousis (#320).
 
   Withdrawals are carried as `TemplateRecord::Withdrawal(u16)` entries in the
   Set's `records`, in wire order — see the restructuring note under Breaking
@@ -116,6 +117,38 @@ syntax. Several behaviours changed as well, listed below.
   by the Template ID, since 0-255 are reserved. A Field Count of 0 is a
   withdrawal only for an ID of 256 or above, or for the withdraw-all sentinels 2
   and 3.
+
+* **A Template Set no longer contradicts itself when it both defines and
+  withdraws the same Template ID.** Given a Set of
+  `[define 256, withdraw 256]`, the parsed body carried
+  `TemplateRecord::Withdrawal(256)` and `to_be_bytes()` re-exported that
+  withdrawal, while the template cache kept 256 live — so a re-exporting
+  collector propagated "256 is withdrawn" downstream while continuing to decode
+  256 itself. The cache now follows the record order, leaving 256 withdrawn.
+  `[define 256, define 257, withdraw-all]` likewise left both cached and now
+  clears them.
+
+  Two paths caused it: the guard that suppresses a withdrawal the same Set
+  redefines scanned every record rather than only those after it, so a definition
+  *preceding* a withdrawal cancelled it; and definitions were installed in one
+  batch once the Set had been walked, so any definition outlived a withdraw-all
+  later in that Set.
+
+  Scope, stated plainly: this is pathological input rather than an RFC
+  conformance gap.
+  [RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)
+  requires that "the Templates and Template Withdrawals shall be interpreted as
+  taking effect in the order in which they appear in the IPFIX Message", but says
+  so of withdrawals *interleaved with Sets* — and that case was already handled
+  correctly. Ordering *within* one Template Set is not something the RFC
+  addresses, and since section 3.4.1 sanctions reuse only by "sending a new
+  Template Record … after withdrawing the Template", no conforming Exporting
+  Process defines and then withdraws one ID in a single Set. The fix is for
+  self-consistency between the body, the re-exported bytes and the cache.
+
+  The guard itself remains, narrowed to what it was for: a withdrawal that a
+  *later* record in the same Set redefines still does not drain the pending
+  flows held against that ID, because the new definition can decode them.
 
 * **Accept a zero-length variable-length Information Element.** A variable-length
   IE encoding a length of 0 was rejected on parse and refused by the serializer,
