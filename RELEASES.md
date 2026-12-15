@@ -104,7 +104,8 @@ syntax. Several behaviours changed as well, listed below.
   failed to propagate it downstream. Withdrawals now appear in the parsed body
   in wire order alongside any definitions, and re-export reproduces them
   byte-for-byte. They are still never cached as templates, and still take
-  effect on the cache as before. Reported by Costa Tsaousis (#320).
+  effect on the cache — in the order they appear, per the next entry. Reported
+  by Costa Tsaousis (#320).
 
   Withdrawals are carried as `TemplateRecord::Withdrawal(u16)` entries in the
   Set's `records`, in wire order — see the restructuring note under Breaking
@@ -116,6 +117,23 @@ syntax. Several behaviours changed as well, listed below.
   by the Template ID, since 0-255 are reserved. A Field Count of 0 is a
   withdrawal only for an ID of 256 or above, or for the withdraw-all sentinels 2
   and 3.
+
+* **A Template Withdrawal that follows its own definition now takes effect.**
+  [RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)
+  makes record order normative — "the Templates and Template Withdrawals shall be
+  interpreted as taking effect in the order in which they appear" — and that now
+  governs the template cache as well as the parsed body. Two paths had ignored
+  it. The guard that suppresses a withdrawal the same Set redefines scanned
+  every record rather than only those after it, so a definition *preceding* a
+  withdrawal cancelled it. And definitions were installed in one batch once the
+  Set had been walked, so any definition outlived a withdraw-all later in that
+  Set. A Set of `[define 256, withdraw 256]` left 256 cached, and
+  `[define 256, define 257, withdraw-all]` left both — a collector kept decoding
+  records against a template its exporter had retired.
+
+  The guard itself remains, narrowed to what it was for: a withdrawal that a
+  *later* record in the same Set redefines still does not drain the pending
+  flows held against that ID, because the new definition can decode them.
 
 * **Accept a zero-length variable-length Information Element.** A variable-length
   IE encoding a length of 0 was rejected on parse and refused by the serializer,

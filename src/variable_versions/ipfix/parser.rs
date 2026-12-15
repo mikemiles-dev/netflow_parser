@@ -1465,13 +1465,14 @@ impl FlowSetBody {
             || template_id == OPTIONS_TEMPLATE_IPFIX_ID
     }
 
-    /// Parses a Template Set into its definitions and its withdrawals.
+    /// Parses a Template Set into its records, in wire order.
     ///
-    /// The two are returned separately so a caller cannot read one as the
-    /// other. A withdrawal is a Template Record with a Field Count of 0
-    /// (RFC 7011 Section 8.1): it carries no fields and defines nothing, so it
-    /// is never installed into the cache — but it is returned, because a
-    /// re-exporting collector has to reproduce the Set it received.
+    /// A withdrawal is a Template Record with a Field Count of 0 (RFC 7011
+    /// Section 8.1): it carries no fields and defines nothing, so it is never
+    /// installed into the cache — but it is returned, because a re-exporting
+    /// collector has to reproduce the Set it received. Section 8.1 also makes
+    /// the order of the records normative, so definitions and withdrawals take
+    /// effect on the cache as they are encountered rather than in two passes.
     ///
     /// `withdraw_template` is `None` for a protocol with no withdrawal
     /// mechanism (NetFlow v9, RFC 3954). There a Field Count of 0 is simply
@@ -1492,13 +1493,19 @@ impl FlowSetBody {
 
         // One pass, in wire order. RFC 7011 Section 8.1: "the Templates and
         // Template Withdrawals shall be interpreted as taking effect in the
-        // order in which they appear", so the order has to survive into the
-        // parsed representation -- grouping by kind would invert the meaning of
-        // a Set that withdraws an ID and then redefines it.
+        // order in which they appear". That governs the template cache as much
+        // as the parsed representation: grouping records by kind, or installing
+        // every definition after the loop, lets a definition outlive a
+        // withdrawal that followed it on the wire.
         let mut records: Vec<ParsedTemplateRecord<T>> = Vec::with_capacity(templates.len());
-        let mut definitions: Vec<T> = Vec::new();
+        // Definitions seen since the last withdrawal that took effect. Batched
+        // rather than installed one at a time, then flushed ahead of any
+        // withdrawal that acts, so ordering holds without calling
+        // `add_templates` once per record. The helpers loop over the slice with
+        // no per-batch work, so a flush is equivalent to the tail of one call.
+        let mut pending: Vec<T> = Vec::new();
 
-        for t in &templates {
+        for (idx, t) in templates.iter().enumerate() {
             if t.field_count() == 0 {
                 // Set padding is zero octets (RFC 7011 Section 3.3.1) and so
                 // decodes to the same shape as a withdrawal; `is_withdrawal_id`
@@ -1508,16 +1515,25 @@ impl FlowSetBody {
                 }
                 let id = t.template_id();
                 if let Some(withdraw_fn) = withdraw_template {
-                    // A withdrawal the same Set immediately redefines is not
-                    // acted on: the definition replaces the old one anyway, and
-                    // draining the pending flows would lose records replayable
-                    // against it. The withdraw-all sentinels always apply.
-                    let has_redefinition = id != DATA_TEMPLATE_IPFIX_ID
+                    // A withdrawal that a *later* record in this Set redefines
+                    // is not acted on: the definition replaces the old one
+                    // anyway, and draining the pending flows would lose records
+                    // replayable against it. A definition *earlier* in the Set
+                    // earns no such reprieve -- per Section 8.1 the withdrawal
+                    // takes effect after it. The withdraw-all sentinels always
+                    // apply.
+                    let redefined_later = id != DATA_TEMPLATE_IPFIX_ID
                         && id != OPTIONS_TEMPLATE_IPFIX_ID
-                        && templates
+                        && templates[idx + 1..]
                             .iter()
                             .any(|other| other.template_id() == id && other.field_count() > 0);
-                    if !has_redefinition {
+                    if !redefined_later {
+                        // Install what preceded this record, so the withdrawal
+                        // applies to it instead of being undone by it.
+                        if !pending.is_empty() {
+                            add_templates(parser, &pending);
+                            pending.clear();
+                        }
                         withdraw_fn(parser, id);
                     }
                     records.push(ParsedTemplateRecord::Withdrawal(id));
@@ -1525,7 +1541,7 @@ impl FlowSetBody {
                 // With no withdrawal mechanism (NetFlow v9, RFC 3954) a Field
                 // Count of 0 is simply invalid, so the record is dropped.
             } else if validate(t, parser) {
-                definitions.push(t.clone());
+                pending.push(t.clone());
                 records.push(ParsedTemplateRecord::Definition(t.clone()));
             }
         }
@@ -1536,8 +1552,8 @@ impl FlowSetBody {
                 nom::error::ErrorKind::Verify,
             )));
         }
-        if !definitions.is_empty() {
-            add_templates(parser, &definitions);
+        if !pending.is_empty() {
+            add_templates(parser, &pending);
         }
         Ok((i, records))
     }
