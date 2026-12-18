@@ -28,23 +28,39 @@ syntax. Several behaviours changed as well, listed below.
 
 * **`ipfix::FlowSetBody` Template variants are restructured.**
   `Template`, `Templates`, `OptionsTemplate` and `OptionsTemplates` are replaced
-  by two variants carrying definitions and withdrawals separately:
+  by two variants, each carrying the Set's records in the order they arrived:
 
   ```rust
-  FlowSetBody::TemplateSet { definitions: Vec<Template>, withdrawals: Vec<u16> }
-  FlowSetBody::OptionsTemplateSet { definitions: Vec<OptionsTemplate>, withdrawals: Vec<u16> }
+  FlowSetBody::TemplateSet { records: Vec<TemplateRecord> }
+  FlowSetBody::OptionsTemplateSet { records: Vec<OptionsTemplateRecord> }
+
+  #[non_exhaustive]
+  pub enum TemplateRecord {
+      Definition(Template),
+      Withdrawal(u16),
+  }
   ```
 
-  Template Withdrawals now appear in the parsed body so a re-exporting collector
-  can propagate them ([RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)),
-  and keeping them in a separate field means `definitions` can only ever hold
-  usable templates — a withdrawal cannot be read as a definition, and
-  `field_count == 0` no longer appears on the public surface at all.
+  `OptionsTemplateRecord` is the same shape over `OptionsTemplate`. Both offer
+  `definition() -> Option<&..>` and `withdrawal() -> Option<u16>` so a caller can
+  pick out one kind without matching, and both are `#[non_exhaustive]`.
 
-  Migration: match `TemplateSet { definitions, .. }` where you matched
-  `Template(t)` or `Templates(ts)`, and construct
-  `TemplateSet { definitions: vec![t], withdrawals: vec![] }` where you
-  constructed `Template(t)`.
+  Template Withdrawals now appear in the parsed body so a re-exporting collector
+  can propagate them, and they are modelled as their own record rather than as a
+  `Template` with `field_count == 0`, so a withdrawal cannot be read as a
+  definition and `field_count == 0` never appears on the public surface. One
+  ordered vector rather than separate `definitions` and `withdrawals` fields,
+  because [RFC 7011 section 8.1](https://www.rfc-editor.org/rfc/rfc7011.html#section-8.1)
+  makes the order normative — "the Templates and Template Withdrawals shall be
+  interpreted as taking effect in the order in which they appear in the IPFIX
+  Message" — and splitting them by kind inverts a Set that withdraws an ID and
+  then redefines it.
+
+  Migration: where you matched `Template(t)` or `Templates(ts)`, match
+  `TemplateSet { records }` and take the definitions with
+  `records.iter().filter_map(TemplateRecord::definition)`; where you constructed
+  `Template(t)`, construct
+  `TemplateSet { records: vec![TemplateRecord::Definition(t)] }`.
 
   The V9-style variants inside IPFIX — `V9Template`, `V9Templates`,
   `V9OptionsTemplate`, `V9OptionsTemplates` — are unchanged. RFC 3954 has no
